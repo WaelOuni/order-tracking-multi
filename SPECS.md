@@ -26,6 +26,9 @@ Valid statuses:
 - `SHIPPED`
 - `DELIVERED`
 - `CANCELLED`
+- `RETURN_REQUESTED`
+- `RETURNED`
+- `RETURN_DECLINED`
 
 Invalid status example: `UPDATED`
 
@@ -180,7 +183,8 @@ règles suivantes précisent les ambiguïtés et les nouvelles garanties.
   caractères et ne peut pas être uniquement composée d'espaces.
 - `CREATED → PACKED → SHIPPED → DELIVERED` est le parcours nominal.
   `CANCELLED` reste accessible depuis CREATED et PACKED uniquement.
-  Les deux statuts finaux interdisent toute nouvelle transition.
+  Après livraison, seul un retour peut être ouvert. Les statuts CANCELLED,
+  RETURNED et RETURN_DECLINED sont définitifs.
 - Les filtres texte cherchent une sous-chaîne littérale sans tenir compte de la
   casse. Les bornes temporelles ISO 8601 sont inclusives. Le tri est limité à
   `updatedAt` ou `createdAt` puis `_id` dans le même sens. Une page négative
@@ -194,3 +198,20 @@ règles suivantes précisent les ambiguïtés et les nouvelles garanties.
   `sequence` par commande. La livraison est au moins une fois.
 - La démo statique sur Vercel utilise uniquement des données fictives dans le
   navigateur. Seul le mode connecté vérifie le système complet.
+
+## Opérations de préparation, transport et retour
+
+| Cas | Situation et action | Résultat attendu |
+| --- | --- | --- |
+| WF-01 | L’opérateur ouvre la console puis sélectionne une file | Les compteurs portent sur toute la base. La file remet les filtres à zéro, sélectionne l’étape voulue et affiche la première page, les plus anciennes modifications en tête |
+| WF-02 | Dans la file CREATED, l’opérateur coche plusieurs lignes et confirme une note commune | Seules les commandes sélectionnées encore en CREATED passent à PACKED. L’écran indique les succès et les refus individuels puis recharge la file |
+| WF-03 | Un lot contient un doublon, un identifiant invalide, plus de 25 commandes ou une note vide | HTTP 400 avant la première écriture. Un lot syntaxiquement valide renvoie une réponse par ID dans l’ordre demandé, y compris si certaines commandes sont absentes ou déjà préparées |
+| WF-04 | Au moment de passer à SHIPPED, l’opérateur saisit un transporteur et une référence | La paire reste visible dans l’historique après livraison et retour. Elle est facultative pour les clients existants. Une paire incomplète ou transmise lors d’une autre transition est refusée |
+| WF-05 | Le client demande un retour pour une commande DELIVERED | Avec un motif, la commande passe à RETURN_REQUESTED. Un opérateur peut ensuite constater sa réception (RETURNED) ou la refuser (RETURN_DECLINED) avec une note |
+| WF-06 | Une demande est effectuée avant livraison ou une décision finale est répétée | HTTP 409. Aucun changement de commande ni message métier supplémentaire |
+
+Les six opérations HTTP nécessitent une authentification. La synthèse utilise
+`GET /api/orders/stats/by-status` et la préparation en lot
+`POST /api/orders/batch/pack`. Chaque transition reste atomique par commande.
+La consultation du transporteur et les remboursements externes sortent du
+périmètre. La démo reproduit les règles dans l’onglet sans service distant.
