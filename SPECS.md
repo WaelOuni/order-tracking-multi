@@ -17,6 +17,8 @@ System under test: Spring Boot API + React UI.
 - `GET /api/orders/{id}`
 - `PUT /api/orders/{id}/status`
 - `GET /api/orders` (filters + pagination + sorting)
+- `GET /api/orders/stats/by-status` (global counts)
+- `POST /api/orders/batch/pack` (up to 25 distinct order IDs)
 
 ## Status Values
 

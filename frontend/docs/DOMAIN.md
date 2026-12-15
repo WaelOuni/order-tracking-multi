@@ -11,14 +11,19 @@ l'emballage en haut de la chronologie. Un rechargement réinitialise la démo.
 | CREATED | PACKED, CANCELLED | La préparation a commencé ou la commande a été annulée |
 | PACKED | SHIPPED, CANCELLED | Le colis est prêt pour le transporteur |
 | SHIPPED | DELIVERED | Le transporteur a pris le colis en charge |
-| DELIVERED, CANCELLED | Aucun | L'historique est clos |
+| DELIVERED | RETURN_REQUESTED | Le client a demandé un retour |
+| RETURN_REQUESTED | RETURNED, RETURN_DECLINED | L’opérateur réceptionne le colis ou refuse la demande |
+| RETURNED, RETURN_DECLINED, CANCELLED | Aucun | L'historique est clos |
+
+Le [parcours guidé](../../docs/workflows.md) montre comment enregistrer le
+transporteur et retrouver sa référence après une demande de retour.
 
 En mode connecté, le [domaine Java](../../src/main/java/com/example/ordertracking/domain/model/OrderStatusTransitions.java)
 décide des transitions. La table `NEXT_STATUS` de [types.ts](../src/types.ts)
 aide l'utilisateur à choisir. Si deux opérateurs ouvrent la même commande,
 l'affichage du second peut être périmé. Après un conflit HTTP 409, relire la
 fiche avant toute nouvelle décision. Le traitement automatique de l'API
-peut aussi clôturer une commande expédiée depuis plus de sept jours.
+peut aussi marquer comme livrée une commande expédiée depuis plus de sept jours.
 
 ## Trois traces à distinguer
 
@@ -32,6 +37,6 @@ peut aussi clôturer une commande expédiée depuis plus de sept jours.
 
 **Export CSV** et **Export JSON** dans la vue des commandes portent sur la
 page chargée. Le JSON inclut l'historique. Le CSV reprend les champs de la
-ligne. Les critères avancés et la pagination s'appliquent côté API en mode
+ligne, le transporteur et le numéro de suivi. Les critères avancés et la pagination s'appliquent côté API en mode
 connecté. Une page de 25 éléments peut être suivie d'une page vide si le
 total est exactement un multiple de 25.

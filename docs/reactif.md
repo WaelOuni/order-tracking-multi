@@ -38,7 +38,7 @@ sequenceDiagram
     participant R as Relais
     participant K as Kafka
     C->>W: PUT /api/orders/ORD-42/status
-    W->>S: updateStatus(ORD-42, PACKED, note)
+    W->>S: updateStatus(ORD-42, PACKED, note, null)
     S->>M: Lire ORD-42
     M-->>S: CREATED
     S->>S: Valider et produire un nouvel instantané
@@ -133,7 +133,7 @@ et vérifier cette version à chaque écriture.
 ## 5. Envoyer un évènement sans perdre une écriture
 
 Le tableau `outbox` forme une petite file durable par commande. Le graphe
-actuel limite son historique à quatre étapes. Le relais peut donc conserver
+actuel limite son historique à six étapes, retour inclus. Le relais peut donc conserver
 tous les messages en attente dans le même document. Pour une entité à mises
 à jour illimitées, revoir ce choix et la limite de taille BSON.
 

@@ -1,13 +1,16 @@
 # Order Tracking • du scénario métier à Kubernetes
 
 [Essayer la démo Vercel](https://order-tracking-multi-demo.vercel.app) ·
+[Suivre une commande du lot au retour](docs/workflows.md) ·
 [Lire les spécifications](SPECS.md) · [Comprendre Reactor](docs/reactif.md) ·
 [Lancer les tests](docs/tests.md) · [Déployer](docs/deploiement.md)
 
 Une commande passe de `CREATED` à `PACKED`, puis `SHIPPED` et `DELIVERED`.
 Dans la démo, sélectionner **ORD-1046**, cliquer sur **Update Status**, saisir
 une note et valider. Observer l’historique puis filtrer sur **PACKED**.
-Le navigateur utilise huit commandes fictives. Recharger la page réinitialise
+Pour tester la préparation en lot, ouvrir **To pack** et cocher **Select page**.
+Pour traiter un colis retourné, ouvrir **Return requests** et choisir **Resolve return**.
+Le navigateur utilise dix commandes fictives. Recharger la page réinitialise
 l’exercice. La version connectée ci-dessous utilise la vraie API Java.
 
 ## Lancer toute la pile

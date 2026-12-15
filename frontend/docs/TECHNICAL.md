@@ -8,7 +8,7 @@ versions exactes, consulter [le verrou npm](../package-lock.json).
 
 1. [App.tsx](../src/App.tsx) construit une session autour de l'interface
    `OrderApi`. En mode connecté la première lecture remplit le tableau et
-   valide les identifiants. En démo une instance locale contient huit commandes.
+   valide les identifiants. En démo une instance locale contient dix commandes.
 2. [OrderDialog.tsx](../src/OrderDialog.tsx) utilise un dialogue HTML natif.
    Les valeurs sont lues à la soumission par `FormData`. Les contrôles
    évitent les saisies vides et limitent les tailles. Le serveur répète la
@@ -31,9 +31,15 @@ L'API propose aussi [un flux NDJSON](../../docs/reactif.md). Avec un client
 de flux, il faut conserver les fragments incomplets jusqu'au prochain saut
 de ligne. Une lecture réseau peut couper un objet en deux.
 
+[Queues.tsx](../src/Queues.tsx) relit les totaux après le chargement de chaque
+page. La fonction de nettoyage du `useEffect` empêche une réponse tardive
+de remplacer une synthèse plus récente. Si l’agrégation échoue, les boutons
+restent actifs et indiquent un tiret. Un changement de file remet également
+à zéro les champs du formulaire et les cases de sélection.
+
 ## Deux adaptateurs derrière le même contrat
 
-[demo.ts](../src/api/demo.ts) reproduit les quatre opérations en mémoire.
+[demo.ts](../src/api/demo.ts) reproduit les six opérations en mémoire.
 `structuredClone` empêche un composant de modifier le stockage via le
 résultat d'une lecture. Le mode connecté laisse le serveur gérer MongoDB,
 Kafka, l'authentification et le passage automatique à DELIVERED.

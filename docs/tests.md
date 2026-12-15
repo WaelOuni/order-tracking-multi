@@ -26,11 +26,11 @@ Les rapports se trouvent dans `target/surefire-reports` et `target/failsafe-repo
 
 | Vérification | Outil et isolation | Propriété observée |
 | --- | --- | --- |
-| [Domaine](../src/test/java/com/example/ordertracking/domain/OrderStatusTransitionsTest.java) | JUnit paramétré, sans Spring | Les 25 couples de statuts et l’intégrité des anciens instantanés |
+| [Domaine](../src/test/java/com/example/ordertracking/domain/OrderStatusTransitionsTest.java) | JUnit paramétré, sans Spring | Les 64 couples de statuts et l’intégrité des anciens instantanés |
 | [Service](../src/test/java/com/example/ordertracking/application/OrderTrackingServiceTest.java) | Mockito, StepVerifier, TestPublisher et horloge fixe | Souscription différée, propagation des erreurs, demande et annulation |
 | [HTTP](../src/test/java/com/example/ordertracking/adapter/in/rest/OrderTrackingControllerTest.java) | WebFluxTest, WebTestClient et ports simulés | DTO, sécurité, CORS, filtres, RFC 9457, flux infini et annulation |
 | [Publication](../src/test/java/com/example/ordertracking/adapter/out/kafka/KafkaOrderEventPublisherTest.java) et [relais](../src/test/java/com/example/ordertracking/batch/OutboxRelayTest.java) | Future contrôlée et signal Reactor | Accusé requis avant retrait, échecs synchrones et asynchrones |
-| [Acceptation](../src/test/resources/features/order_tracking.feature) | Cucumber en français, WebFlux et stockage en mémoire | Huit scénarios lisibles par le métier. Le double enregistre les versions à publier |
+| [Acceptation](../src/test/resources/features/order_tracking.feature) | Cucumber en français, WebFlux et stockage en mémoire | Dix scénarios lisibles par le métier. Le double enregistre les versions à publier |
 | [Intégration](../src/test/java/com/example/ordertracking/integration/OrderTrackingIT.java) | Serveur Netty sur port aléatoire, MongoDB et Kafka Testcontainers | Contrat HTTP réel, persistance, concurrence, ordonnanceur, contenu et clé des messages |
 | [Client React](../frontend/src/App.test.tsx) | Vitest, Testing Library et jsdom | Saisie, réponse du client, états visuels et erreurs |
 | [Navigateur](../frontend/e2e/) | Playwright sur Chromium | Parcours simulés, démo en mémoire, mobile, exports et parcours réel sur Compose |
@@ -42,6 +42,8 @@ Les rapports se trouvent dans `target/surefire-reports` et `target/failsafe-repo
 
 | Cas de la spécification | Exécution à regarder en priorité |
 | --- | --- |
+| WF-01 à 03 | [Démo Playwright](../frontend/e2e/demo.spec.ts) pour la sélection et les compteurs. Tests HTTP pour la validation du lot. Le smoke test combine succès et conflit |
+| WF-04 à 06 | `packsOnlyEligibleOrdersThenPersistsShipmentAndReturn` relit le suivi et les six messages Kafka. Le parcours [sur Compose](../frontend/e2e/live.spec.ts) couvre le refus et Cucumber les transitions interdites |
 | UC-API-01 à 07 | Scénarios de création, doublon, lecture, changement de statut et refus dans Cucumber. Les tests WebFlux détaillent les champs et les erreurs |
 | UC-API-08 à 12 | `returnsAJsonArrayByDefaultWithBoundedPagination` et `combinesLiteralFiltersAndPaginatesTiedDatesInBothDirections` |
 | RX-01 et RX-02 | `admitsASingleWriterWhenRequestsCompete` synchronise deux clients puis vérifie les codes et la longueur finale de l’historique |
@@ -105,7 +107,7 @@ export BASE_URL=http://127.0.0.1:8080
 npm --prefix frontend run test:live
 ```
 
-Ces deux commandes créent trois commandes et peuvent produire cinq évènements.
+Ces deux commandes créent trois commandes et peuvent produire dix évènements.
 Ne pas les diriger vers une base métier. Les tests Java d’intégration utilisent
 leurs propres conteneurs. Les contrôles Kubernetes hors ligne ne vérifient ni
 le réseau du cluster ni ses secrets. [La CI](../.github/workflows/ci.yml)

@@ -4,6 +4,23 @@ Ce dépôt part du commit `faa0729`. L’objectif est de conserver les quatre
 opérations HTTP et la collection `orders` tout en changeant le modèle
 d’exécution, la sécurité et le mode de publication.
 
+## Déployer les parcours de retour
+
+Les quatre opérations d’origine restent accessibles. Deux routes ajoutent
+les [compteurs et la préparation en lot](workflows.md). Les anciens évènements
+sans `shipment` restent lisibles. Un transporteur absent dans un historique
+signifie que personne ne l’a renseigné.
+
+Les trois nouveaux statuts nécessitent une précaution au déploiement.
+Mettre d’abord à jour les lecteurs MongoDB, les clients de l’API et les
+consommateurs Kafka qui utilisent une énumération fermée. Attendre la fin
+du remplacement des anciennes instances avant d’autoriser l’ouverture de
+retours. Pour une première migration, bloquer temporairement les changements
+de statut au niveau de la passerelle ou planifier une fenêtre de maintenance.
+Après la première écriture d’un retour, revenir à une version capable de lire
+les huit statuts. Une ancienne version qui n’en connaît que cinq pourrait
+échouer à la lecture des documents concernés.
+
 ## Versions et critères de choix
 
 | Composant | Base initiale | Choix de la migration | Raisonnement |

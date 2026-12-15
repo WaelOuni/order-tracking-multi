@@ -21,7 +21,10 @@ retirer cette variable avec `Remove-Item Env:VITE_DEMO` avant de tester l'API.
 1. Ouvrir [localhost:5173](http://localhost:5173). Le badge **Demo · Local data** identifie la simulation.
 2. Sélectionner la commande `ORD-1046`, puis **Update Status**. Choisir `PACKED` et saisir une note.
 3. Vérifier le nouvel événement dans **Order Snapshot**. Filtrer la liste sur `PACKED` et cliquer sur **Fetch Orders**.
-4. Dans **Action log**, choisir `Updated` et exporter le CSV. Recharger la page pour retrouver les huit commandes initiales.
+4. Dans **Action log**, choisir `Updated` et exporter le CSV. Recharger la page pour retrouver les dix commandes initiales.
+
+Pour essayer la sélection en lot, le suivi d’un colis et la réception d’un retour,
+suivre [le parcours guidé](../docs/workflows.md).
 
 La démo vit en mémoire dans chaque onglet. Elle ne demande aucun compte,
 n'appelle aucune API et n'exécute ni Kafka ni le traitement planifié. Utiliser
