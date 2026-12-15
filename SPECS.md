@@ -158,3 +158,39 @@ Invalid status example: `UPDATED`
 - CORS allowed origins: `http://localhost:5173`, `http://127.0.0.1:5173`
 - API should respond within reasonable time for basic list/filter calls.
 
+
+## Contrat complémentaire de la migration réactive
+
+Les cas UC-API et UC-UI ci-dessus restent les critères de compatibilité. Les
+règles suivantes précisent les ambiguïtés et les nouvelles garanties.
+
+| Cas | Étant donné | Quand | Résultat observable |
+| --- | --- | --- | --- |
+| RX-01 | Deux créations du même identifiant | Les deux requêtes arrivent ensemble | Un seul 201, un 409 et un seul évènement CREATED en attente ou émis |
+| RX-02 | Deux mises à jour ont lu le même statut | Elles enregistrent des transitions concurrentes | Une seule écriture pour ce statut initial, l’autre reçoit 409. Aucune entrée d’historique perdue |
+| RX-03 | Une liste filtrée | Le client demande `application/x-ndjson` | Un objet JSON par ligne, même ordre et mêmes limites qu’en JSON. L’annulation remonte à la source |
+| RX-04 | Une commande SHIPPED | Le job la voit strictement plus de sept jours après sa dernière modification | Un seul DELIVERED, y compris si plusieurs instances se chevauchent. À sept jours exactement, aucun changement |
+| RX-05 | Le broker est indisponible | La commande est acceptée | Sa modification et son évènement sont persistés atomiquement. Le relais réessaie après expiration du bail et ne retire la tête qu’après accusé Kafka |
+| RX-06 | Un client sans authentification | Il lit les sondes ou les métriques | Sondes HTTP publiques sans détails sensibles, métriques protégées |
+| RX-07 | Un client envoie une borne invalide, une plage inversée, un statut inconnu ou un tri inconnu | Il lance la recherche | 400. Une commande introuvable produit 404, une transition interdite ou un doublon 409 |
+
+- Une création nécessite deux identifiants non blancs de 128 caractères au
+  maximum. L’identifiant de commande doit pouvoir être utilisé dans une URL
+  et exclut les segments `.` et `..`, les caractères de contrôle ainsi que `/`, `\`, `?` et `#`. Une note de transition contient 1 à 1 000
+  caractères et ne peut pas être uniquement composée d'espaces.
+- `CREATED → PACKED → SHIPPED → DELIVERED` est le parcours nominal.
+  `CANCELLED` reste accessible depuis CREATED et PACKED uniquement.
+  Les deux statuts finaux interdisent toute nouvelle transition.
+- Les filtres texte cherchent une sous-chaîne littérale sans tenir compte de la
+  casse. Les bornes temporelles ISO 8601 sont inclusives. Le tri est limité à
+  `updatedAt` ou `createdAt` puis `_id` dans le même sens. Une page négative
+  devient 0, une taille non positive devient 50 et le plafond est 500.
+- POST et PUT exigent JSON. Les réponses d’erreur métier suivent RFC 9457.
+  L’API utilise HTTP Basic sous TLS en production. Une installation fournit
+  explicitement les deux identifiants d’accès. Les seules origines du navigateur
+  autorisées sont celles de la liste de configuration.
+- Les évènements Kafka gardent les champs `orderId`, `customerId`, `status` et
+  `updatedAt`. Le consommateur déduplique par `eventId` et peut contrôler
+  `sequence` par commande. La livraison est au moins une fois.
+- La démo statique sur Vercel utilise uniquement des données fictives dans le
+  navigateur. Seul le mode connecté vérifie le système complet.
