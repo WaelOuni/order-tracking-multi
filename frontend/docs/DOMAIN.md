@@ -1,33 +1,37 @@
-# Domain Documentation
+# Lire une commande et son historique
 
-This module reflects the backend's core order-tracking domain. It does not re-implement domain rules; it surfaces them in the UI for safe operator workflows.
+Prendre `ORD-1046` dans la [démo](https://order-tracking-multi-demo.vercel.app).
+Cette commande a déjà été créée. Son identifiant reste stable et son client
+est `CUS-08`. Cliquer sur **Update Status**, choisir `PACKED`, saisir
+« Emballage vérifié » puis valider. La fiche conserve la création et ajoute
+l'emballage en haut de la chronologie. Un rechargement réinitialise la démo.
 
-## Concepts
+| Statut actuel | Choix proposés | Raison |
+| --- | --- | --- |
+| CREATED | PACKED, CANCELLED | La préparation a commencé ou la commande a été annulée |
+| PACKED | SHIPPED, CANCELLED | Le colis est prêt pour le transporteur |
+| SHIPPED | DELIVERED | Le transporteur a pris le colis en charge |
+| DELIVERED, CANCELLED | Aucun | L'historique est clos |
 
-- **Order**: An entity identified by `id` and `customerId`.
-- **Status**: The current lifecycle state for the order.
-- **Tracking Event**: A historical record of status transitions with timestamp and optional note.
+En mode connecté, le [domaine Java](../../src/main/java/com/example/ordertracking/domain/model/OrderStatusTransitions.java)
+décide des transitions. La table `NEXT_STATUS` de [types.ts](../src/types.ts)
+aide l'utilisateur à choisir. Si deux opérateurs ouvrent la même commande,
+l'affichage du second peut être périmé. Après un conflit HTTP 409, relire la
+fiche avant toute nouvelle décision. Le traitement automatique de l'API
+peut aussi clôturer une commande expédiée depuis plus de sept jours.
 
-## Status Values
+## Trois traces à distinguer
 
-Supported values (as defined in the backend):
+- **Tracking history** provient de la commande. Chaque changement conserve son
+  statut, sa date et la note. Lire la fiche ne modifie aucun de ces champs.
+- **Action log** liste les actions réussies de cette session, lectures incluses.
+  Son filtre et son CSV concernent le journal visible. Il disparaît à la
+  déconnexion ou au rechargement.
+- Le message **Kafka** prévient d'autres systèmes d'une écriture réelle.
+  Le serveur en est responsable. La démo ne communique avec aucun broker.
 
-- `CREATED`
-- `PACKED`
-- `SHIPPED`
-- `DELIVERED`
-- `CANCELLED`
-
-## Typical Flow
-
-1. Register order with `CREATED` status.
-2. Move to `PACKED` once prepared.
-3. Move to `SHIPPED` when handed to carrier.
-4. Move to `DELIVERED` when completed.
-5. Use `CANCELLED` when an order cannot continue.
-
-## Contract Behavior
-
-- Invalid status values yield 400 errors.
-- Invalid transitions yield 409 errors.
-- Error payloads are surfaced in the UI.
+**Export CSV** et **Export JSON** dans la vue des commandes portent sur la
+page chargée. Le JSON inclut l'historique. Le CSV reprend les champs de la
+ligne. Les critères avancés et la pagination s'appliquent côté API en mode
+connecté. Une page de 25 éléments peut être suivie d'une page vide si le
+total est exactement un multiple de 25.

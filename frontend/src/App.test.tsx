@@ -2,112 +2,99 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { getOrderById, listOrders, registerOrder, updateOrderStatus } from "./api/client";
-import type { OrderResponse } from "./types";
+import { createHttpApi } from "./api/client";
+import { createDemoApi } from "./api/demo";
+import { toCsv } from "./export";
 
-vi.mock("./api/client", () => ({
-  getOrderById: vi.fn(),
-  listOrders: vi.fn(),
-  registerOrder: vi.fn(),
-  updateOrderStatus: vi.fn()
-}));
+vi.mock("./api/client", () => ({ apiBase: "", createHttpApi: vi.fn() }));
 
-const order = (overrides: Partial<OrderResponse> = {}): OrderResponse => ({
-  id: "o-1001",
-  customerId: "c-2001",
-  status: "CREATED",
-  createdAt: "2026-04-29T10:00:00.000Z",
-  updatedAt: "2026-04-29T10:00:00.000Z",
-  history: [
-    {
-      status: "CREATED",
-      occurredAt: "2026-04-29T10:00:00.000Z",
-      note: "Registered"
-    }
-  ],
-  ...overrides
-});
+afterEach(() => vi.clearAllMocks());
 
-afterEach(() => {
-  vi.clearAllMocks();
-});
+async function login() {
+  const api = createDemoApi();
+  vi.mocked(createHttpApi).mockReturnValue(api);
+  const user = userEvent.setup();
+  render(<App />);
+  await user.type(screen.getByLabelText("Username"), "tester");
+  await user.type(screen.getByLabelText("Password"), "temporary");
+  await user.click(screen.getByText("Sign in"));
+  await screen.findByText("Order Snapshot");
+  return { api, user };
+}
 
-describe("App", () => {
-  it("validates required register fields before calling the API", async () => {
-    const user = userEvent.setup();
-    render(<App />);
-
-    await user.click(screen.getByRole("button", { name: "Register" }));
-
-    expect(await screen.findByText("Order ID and Customer ID are required.")).toBeInTheDocument();
-    expect(registerOrder).not.toHaveBeenCalled();
+describe("Console", () => {
+  it("valide les champs de création avant l'appel à l'API", async () => {
+    const { user, api } = await login();
+    const register = vi.spyOn(api, "registerOrder");
+    await user.click(screen.getByText("Register Order"));
+    const form = within(screen.getByRole("dialog"));
+    await user.type(form.getByLabelText("Order ID"), "  ");
+    await user.type(form.getByLabelText("Customer ID"), "test");
+    await user.click(form.getByText("Register"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Order ID and Customer ID are required.");
+    expect(register).not.toHaveBeenCalled();
   });
 
-  it("registers an order and updates the session snapshot", async () => {
-    vi.mocked(registerOrder).mockResolvedValueOnce(order());
-    const user = userEvent.setup();
-    render(<App />);
-
-    await user.type(screen.getByLabelText("Order ID", { selector: "#register-order-id" }), "o-1001");
-    await user.type(screen.getByLabelText("Customer ID", { selector: "#register-customer-id" }), "c-2001");
-    await user.click(screen.getByRole("button", { name: "Register" }));
-
-    expect(registerOrder).toHaveBeenCalledWith({ orderId: "o-1001", customerId: "c-2001" });
-    expect(await screen.findByText("Order created")).toBeInTheDocument();
-    expect(screen.getByText("Created order")).toBeInTheDocument();
-    expect(screen.getAllByText("o-1001").length).toBeGreaterThan(0);
+  it("conserve la confirmation si la liste échoue après création", async () => {
+    const { user, api } = await login();
+    vi.spyOn(api, "listOrders").mockRejectedValueOnce(new Error("network"));
+    await user.click(screen.getByText("Register Order"));
+    const form = within(screen.getByRole("dialog"));
+    await user.type(form.getByLabelText("Order ID"), "o-1001");
+    await user.type(form.getByLabelText("Customer ID"), "c-1");
+    await user.click(form.getByText("Register"));
+    expect(screen.getByRole("status")).toHaveTextContent("Created order · o-1001");
+    expect(screen.getByRole("alert")).toHaveTextContent("Order saved.");
+    expect(within(screen.getByRole("region", { name: "Order Snapshot" })).getByText("o-1001")).toBeVisible();
   });
 
-  it("tracks an order and renders its history", async () => {
-    vi.mocked(getOrderById).mockResolvedValueOnce(order({ status: "SHIPPED" }));
-    const user = userEvent.setup();
-    render(<App />);
+  it("actualise la fiche après une lecture suivant une modification", async () => {
+    const { user, api } = await login();
+    const update = vi.spyOn(api, "updateOrderStatus");
+    await user.click(screen.getByText("Update Status"));
+    expect(screen.getByLabelText("Status", { selector: "#update-status" })).toHaveValue("DELIVERED");
+    await user.type(screen.getByLabelText("Note"), "   ");
+    await user.click(screen.getByText("Update"));
+    expect(screen.getByRole("alert")).toHaveTextContent("A note is required.");
+    expect(update).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Note"), "Signed");
+    await user.click(screen.getByText("Update"));
+    expect(update).toHaveBeenCalledWith("ORD-1048", { status: "DELIVERED", note: "Signed" });
+    expect(screen.getByText("Signed")).toBeVisible();
+    expect(screen.queryByText("Update Status")).toBeNull();
 
-    await user.type(screen.getByLabelText("Order ID", { selector: "#track-order-id" }), "o-1001");
-    await user.click(screen.getByRole("button", { name: "Track" }));
-
-    expect(getOrderById).toHaveBeenCalledWith("o-1001");
-    expect(await screen.findByText("Order tracked")).toBeInTheDocument();
-    expect(screen.getByText("Tracked order")).toBeInTheDocument();
-    expect(screen.getByText("Registered")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Track by Order ID"), "ORD-1046");
+    await user.click(screen.getByText("Track"));
+    const snapshot = within(screen.getByRole("region", { name: "Order Snapshot" }));
+    expect(snapshot.getByText("ORD-1046")).toBeVisible();
+    expect(snapshot.queryByText("Signed")).toBeNull();
   });
 
-  it("updates an order status with a null note when the note field is empty", async () => {
-    vi.mocked(updateOrderStatus).mockResolvedValueOnce(order({ status: "PACKED" }));
-    const user = userEvent.setup();
-    render(<App />);
-
-    await user.type(screen.getByLabelText("Order ID", { selector: "#update-order-id" }), "o-1001");
-    await user.selectOptions(screen.getByLabelText("Status", { selector: "#update-status" }), "PACKED");
-    await user.click(screen.getByRole("button", { name: "Update" }));
-
-    expect(updateOrderStatus).toHaveBeenCalledWith("o-1001", { status: "PACKED", note: null });
-    expect(await screen.findByText("Order updated")).toBeInTheDocument();
-    expect(screen.getByText("Updated order")).toBeInTheDocument();
-  });
-
-  it("lists filtered orders and renders the result table", async () => {
-    vi.mocked(listOrders).mockResolvedValueOnce([order({ status: "DELIVERED" })]);
-    const user = userEvent.setup();
-    render(<App />);
-
-    await user.type(screen.getByLabelText("Order ID", { selector: "#list-order-id" }), "o-1001");
-    await user.type(screen.getByLabelText("Customer ID", { selector: "#list-customer-id" }), "c-2001");
-    await user.selectOptions(screen.getByLabelText("Status", { selector: "#list-status" }), "DELIVERED");
-    await user.click(screen.getByRole("button", { name: "Fetch Orders" }));
-
-    expect(listOrders).toHaveBeenCalledWith(expect.objectContaining({
-      orderId: "o-1001",
-      customerId: "c-2001",
-      status: "DELIVERED",
-      page: 0,
-      size: 25,
-      sortBy: "updatedAt",
-      sortDir: "desc"
+  it("applique les filtres à la page demandée", async () => {
+    const { user, api } = await login();
+    const list = vi.spyOn(api, "listOrders");
+    await user.click(screen.getByText("Filters"));
+    await user.type(screen.getByLabelText("Order ID"), "1045");
+    await user.type(screen.getByLabelText("Customer ID"), "CUS-16");
+    await user.selectOptions(screen.getByLabelText("Status"), "DELIVERED");
+    await user.click(screen.getByText("Fetch Orders"));
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({
+      orderId: "1045", customerId: "CUS-16", status: "DELIVERED",
+      page: 0, size: 25, sortBy: "updatedAt", sortDir: "desc"
     }));
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+  });
 
-    const allOrdersSection = screen.getByText("All Orders").closest("section")!;
-    expect(await within(allOrdersSection).findByText("DELIVERED", { selector: ".status-chip" })).toBeInTheDocument();
-    expect(within(allOrdersSection).getByText("c-2001")).toBeInTheDocument();
+  it("oublie l'identité et la fiche à la déconnexion", async () => {
+    const { user } = await login();
+    await user.click(screen.getByText("Sign out"));
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(screen.queryByText("Order Snapshot")).toBeNull();
+  });
+
+  it("protège les cellules CSV, les guillemets et les retours à la ligne", () => {
+    expect(toCsv([['A"B', "line\nbreak"], ["=1+1", " @cmd"]])).toBe(
+      '"A""B","line\nbreak"\r\n"\'=1+1","\' @cmd"'
+    );
   });
 });

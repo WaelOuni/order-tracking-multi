@@ -1,73 +1,60 @@
-import type { OrderResponse, RegisterOrderRequest, UpdateOrderStatusRequest } from "../types";
+import { validateOrderId, type OrderApi } from "../types";
 
-const baseUrl = import.meta.env.VITE_API_BASE_URL || "";
-const apiUser = import.meta.env.VITE_API_USER || "api-user";
-const apiPassword = import.meta.env.VITE_API_PASSWORD || "change-me";
+export const apiBase = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 
-const defaultHeaders: HeadersInit = {
-  "Content-Type": "application/json",
-  Authorization: `Basic ${btoa(`${apiUser}:${apiPassword}`)}`
-};
+function orderPath(id: string) {
+  validateOrderId(id);
+  return "/api/orders/" + encodeURIComponent(id);
+}
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
-  const url = baseUrl ? `${baseUrl}${path}` : path;
-  const response = await fetch(url, init);
-  if (!response.ok) {
-    const text = await response.text();
-    const message = text || response.statusText;
-    throw new Error(`${response.status} ${message}`);
+export function createHttpApi(username: string, password: string): OrderApi {
+  if (username.includes(":")) throw new Error("The username cannot contain a colon.");
+
+  // Une instance par connexion. Le secret reste dans la fermeture JS et sort
+  // uniquement dans l'en-tête Authorization. Base64 ne remplace jamais HTTPS.
+  const bytes = new TextEncoder().encode(username + ":" + password);
+  const authorization = "Basic " + btoa(String.fromCharCode(...bytes));
+
+  async function request<T>(path: string, method = "GET", payload?: unknown): Promise<T> {
+    const response = await fetch(apiBase + path, {
+      method,
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        Authorization: authorization,
+        Accept: "application/json",
+        ...(payload ? { "Content-Type": "application/json" } : {})
+      },
+      body: payload ? JSON.stringify(payload) : undefined
+    });
+
+    if (response.status === 401) throw new Error("401 Sign-in failed. Check your API credentials.");
+    if (!response.ok) {
+      // Spring renvoie ProblemDetail. Un proxy peut aussi envoyer du texte ou une page HTML.
+      const error = await response.json().catch(() => null);
+      throw new Error(response.status + " " + (error?.detail || response.statusText));
+    }
+    if (!response.headers.get("Content-Type")?.includes("application/json")) {
+      throw new Error("Expected JSON from /api/orders. Check the API URL.");
+    }
+    return response.json();
   }
-  return response.json() as Promise<T>;
-}
 
-export function registerOrder(payload: RegisterOrderRequest) {
-  return request<OrderResponse>("/api/orders", {
-    method: "POST",
-    headers: defaultHeaders,
-    body: JSON.stringify(payload)
-  });
-}
-
-export function getOrderById(orderId: string) {
-  return request<OrderResponse>(`/api/orders/${orderId}`, {
-    method: "GET",
-    headers: defaultHeaders
-  });
-}
-
-export function updateOrderStatus(orderId: string, payload: UpdateOrderStatusRequest) {
-  return request<OrderResponse>(`/api/orders/${orderId}/status`, {
-    method: "PUT",
-    headers: defaultHeaders,
-    body: JSON.stringify(payload)
-  });
-}
-
-export function listOrders(params: {
-  orderId?: string;
-  customerId?: string;
-  status?: string;
-  updatedFrom?: string;
-  updatedTo?: string;
-  page?: number;
-  size?: number;
-  sortBy?: string;
-  sortDir?: string;
-}) {
-  const search = new URLSearchParams();
-  if (params.orderId) search.set("orderId", params.orderId);
-  if (params.customerId) search.set("customerId", params.customerId);
-  if (params.status) search.set("status", params.status);
-  if (params.updatedFrom) search.set("updatedFrom", params.updatedFrom);
-  if (params.updatedTo) search.set("updatedTo", params.updatedTo);
-  if (params.page !== undefined) search.set("page", String(params.page));
-  if (params.size) search.set("size", String(params.size));
-  if (params.sortBy) search.set("sortBy", params.sortBy);
-  if (params.sortDir) search.set("sortDir", params.sortDir);
-
-  const query = search.toString();
-  return request<OrderResponse[]>(`/api/orders${query ? `?${query}` : ""}`, {
-    method: "GET",
-    headers: defaultHeaders
-  });
+  return {
+    registerOrder(payload) {
+      validateOrderId(payload.orderId);
+      return request("/api/orders", "POST", payload);
+    },
+    getOrderById: (id) => request(orderPath(id)),
+    updateOrderStatus: (id, payload) => request(orderPath(id) + "/status", "PUT", payload),
+    listOrders(filters) {
+      const search = new URLSearchParams();
+      for (const [key, value] of Object.entries(filters)) {
+        if (value !== undefined && value !== "") search.set(key, String(value));
+      }
+      return request("/api/orders" + (search.size ? "?" + search : ""));
+    }
+  };
 }
