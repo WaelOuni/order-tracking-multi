@@ -1,16 +1,15 @@
-# Backend
-/target
-/.mvn/wrapper/maven-wrapper.jar
-
-# Frontend
-/frontend/node_modules
-/frontend/dist
-/frontend/.env
-
-# VCS
-.git
-.gitignore
-
-# IDE
-.idea
-.vscode
+# Liste fermée pour exclure secrets locaux, artefacts de test et .git.
+**
+!pom.xml
+!mvnw
+!.mvn/wrapper/maven-wrapper.properties
+!src/main/**
+!frontend/package*.json
+!frontend/index.html
+!frontend/tsconfig*.json
+!frontend/vite.config.ts
+!frontend/playwright.config.ts
+!frontend/e2e/**
+!frontend/src/**
+!frontend/public/**
+**/.env*

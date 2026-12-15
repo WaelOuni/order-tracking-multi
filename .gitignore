@@ -24,3 +24,6 @@ spring.log
 
 # Test artifacts
 surefire-reports/
+
+!.env.example
+.vercel/
