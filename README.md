@@ -1,160 +1,116 @@
-# Mini-produit concret : **Order Tracking** (Java 21 + Spring Boot 3.4)
+# Order Tracking • du scénario métier à Kubernetes
 
-Exemple **copier/coller** d'une architecture **clean / hexagonal light** par feature, avec :
+[Essayer la démo Vercel](https://order-tracking-multi-demo.vercel.app) ·
+[Lire les spécifications](SPECS.md) · [Comprendre Reactor](docs/reactif.md) ·
+[Lancer les tests](docs/tests.md) · [Déployer](docs/deploiement.md)
 
-- API REST
-- MongoDB
-- Kafka
-- Telemetry (Actuator + Prometheus + métriques custom)
-- Job planifié type batch (cron)
-- Tests multi-couches (domain, application, adapter REST, adapter Kafka)
+Une commande passe de `CREATED` à `PACKED`, puis `SHIPPED` et `DELIVERED`.
+Dans la démo, sélectionner **ORD-1046**, cliquer sur **Update Status**, saisir
+une note et valider. Observer l’historique puis filtrer sur **PACKED**.
+Le navigateur utilise huit commandes fictives. Recharger la page réinitialise
+l’exercice. La version connectée ci-dessous utilise la vraie API Java.
 
----
+## Lancer toute la pile
 
-## 1) Stack technique (versions stables)
-
-- Java **21**
-- Spring Boot **3.4.2**
-- Spring Web
-- Spring Data MongoDB
-- Spring for Apache Kafka
-- Spring Boot Actuator + Micrometer Prometheus
-- JUnit 5 + Mockito
-
----
-
-## 2) Architecture simple mais solide (ports & adapters)
-
-Objectif : empêcher le métier d'être contaminé par HTTP, Mongo ou Kafka.
-
-```text
-src/main/java/com/example/ordertracking
-├── domain
-│   └── model
-│       ├── Order.java
-│       ├── OrderStatus.java
-│       ├── OrderStatusTransitions.java
-│       └── TrackingEvent.java
-├── application
-│   ├── port
-│   │   ├── in
-│   │   │   ├── RegisterOrderUseCase.java
-│   │   │   ├── TrackOrderUseCase.java
-│   │   │   └── UpdateOrderStatusUseCase.java
-│   │   └── out
-│   │       ├── LoadOrderPort.java
-│   │       ├── SaveOrderPort.java
-│   │       ├── LoadStaleOrdersPort.java
-│   │       └── PublishOrderEventPort.java
-│   └── service
-│       └── OrderTrackingService.java
-├── adapter
-│   ├── in
-│   │   └── rest
-│   │       ├── OrderTrackingController.java
-│   │       ├── ApiExceptionHandler.java
-│   │       ├── OrderRestMapper.java
-│   │       └── dto/*
-│   └── out
-│       ├── mongo
-│       │   ├── OrderMongoAdapter.java
-│       │   ├── SpringDataOrderRepository.java
-│       │   ├── OrderDocument.java
-│       │   └── OrderDocumentMapper.java
-│       └── kafka
-│           ├── KafkaOrderEventPublisher.java
-│           └── OrderStatusChangedEvent.java
-├── batch
-│   └── StaleOrderCompletionJob.java
-└── infrastructure
-    └── config
-        ├── KafkaConfig.java
-        └── SchedulingConfig.java
-```
-
----
-
-## 3) Cas d'usage métier
-
-1. `POST /api/orders` → crée une commande (`CREATED`), persiste Mongo, publie événement Kafka (et rejette les IDs déjà existants en `409`).
-2. `PUT /api/orders/{id}/status` → transition métier contrôlée (`CREATED -> PACKED -> SHIPPED -> DELIVERED`).
-3. `GET /api/orders/{id}` → lecture de tracking + historique.
-4. Job cron `StaleOrderCompletionJob` (toutes les 30 min par défaut) : passe en `DELIVERED` les commandes `SHIPPED` depuis > 7 jours.
-
----
-
-## 4) Démarrage local
-
-### Prérequis
-
-- Java 21
-- Maven 3.9+
-- MongoDB local sur `localhost:27017`
-- Kafka local sur `localhost:9092`
-
-### Lancer
+Utiliser Docker avec BuildKit, Compose v2 et Bash. À la racine du dépôt,
+choisir les identifiants du compte local. Un mot de passe vide empêche le démarrage.
 
 ```bash
-mvn spring-boot:run
+export APP_SECURITY_USER=api-user
+read -rs -p 'Mot de passe local > ' APP_SECURITY_PASSWORD
+echo
+export APP_SECURITY_PASSWORD
+docker compose up --build --wait --wait-timeout 180
 ```
 
-### Lancer les tests
+Ouvrir [la console](http://127.0.0.1:8080/) et saisir ces deux valeurs.
+[Swagger UI](http://127.0.0.1:8080/swagger-ui.html) expose les opérations.
+Pour conserver les variables entre deux sessions, voir
+[le modèle de configuration](.env.example). Pour les commandes shell
+suivantes, garder les variables exportées dans le même terminal.
 
 ```bash
-mvn test
+./scripts/smoke.sh       # avec curl et jq, crée deux commandes de test
+docker compose ps
 ```
 
----
+## Essayer la programmation réactive
 
-## 5) API REST - Exemples
-
-### Créer une commande
+Avec la pile démarrée, cette séquence fait une écriture, une transition
+puis une lecture progressive. Le client reçoit un objet JSON par ligne.
+Retirer l’en-tête Accept pour obtenir le tableau JSON habituel.
 
 ```bash
-curl -X POST http://localhost:8080/api/orders \
-  -H "Content-Type: application/json" \
-  -d '{"orderId":"ORD-1001","customerId":"CUS-77"}'
+url=http://127.0.0.1:8080/api/orders
+id="ORD-$(date +%s)"
+# Pour ce terminal local de développement uniquement.
+auth=(-u "$APP_SECURITY_USER:$APP_SECURITY_PASSWORD")
+curl -fsS "${auth[@]}" "$url" -H 'Content-Type: application/json' \
+  -d "{\"orderId\":\"$id\",\"customerId\":\"CUS-77\"}"
+curl -fsS "${auth[@]}" -X PUT "$url/$id/status" -H 'Content-Type: application/json' \
+  -d '{"status":"PACKED","note":"Emballage vérifié"}'
+curl -fsSN "${auth[@]}" -H 'Accept: application/x-ndjson' "$url?status=PACKED&size=10"
 ```
 
-### Mettre à jour le statut
+La commande est enregistrée avec son évènement en une seule écriture MongoDB.
+Un relais attend l’accusé Kafka avant de retirer cet évènement. Un autre
+traitement clôture les expéditions âgées de plus de sept jours.
+À la fin de l’exercice, `docker compose down` arrête la pile et conserve les volumes.
+
+```mermaid
+flowchart LR
+    UI[Console React] -->|HTTP Basic + JSON| API[Spring WebFlux]
+    CLI[curl] -->|NDJSON| API
+    API --> Service[Cas d’usage Reactor]
+    Job[Clôture planifiée] --> Service
+    Service -->|Pilote réactif| DB[(MongoDB)]
+    DB -->|Évènement réservé| Relay[Relais outbox]
+    Relay -->|Clé orderId| Kafka[Kafka]
+    Relay -->|Après accusé| DB
+```
+
+## Parcours de révision
+
+| Étape | Lecture et exercice |
+| --- | --- |
+| 1. Formaliser | [SPECS.md](SPECS.md) puis [scénarios Gherkin en français](src/test/resources/features/order_tracking.feature). Prédire les réponses 400, 404 et 409 |
+| 2. Modéliser | [Transitions du domaine](src/main/java/com/example/ordertracking/domain/model/OrderStatusTransitions.java) et [états de la console](frontend/docs/DOMAIN.md). Expliquer pourquoi le statut peut servir de verrou |
+| 3. Composer les flux | [Guide WebFlux, Reactor, Mongo et Kafka](docs/reactif.md). Suivre une souscription et une annulation |
+| 4. Tester | [Stratégie de test et correspondance avec les spécifications](docs/tests.md), [tests de charge](docs/performance.md) et [client React](frontend/docs/TECHNICAL.md) |
+| 5. Migrer | [Versions, configuration, index et compatibilité](docs/migration.md). Lire ce guide avant de réutiliser des données existantes |
+| 6. Exploiter | [Docker, CI, Kubernetes, observabilité et retour arrière](docs/deploiement.md) et [Vercel Hobby](frontend/README.md) |
+
+## Développer et vérifier
+
+Pour le serveur, installer un JDK 25 LTS et `unzip` sous Linux. Le wrapper
+fournit Maven 3.10.3. Pour la console, utiliser Node 24 LTS ≥ 24.15 et npm.
+La [CI](.github/workflows/ci.yml) teste les deux modes de la console et les
+manifestes avant de lancer les parcours sur l’image Docker.
 
 ```bash
-curl -X PUT http://localhost:8080/api/orders/ORD-1001/status \
-  -H "Content-Type: application/json" \
-  -d '{"status":"PACKED","note":"Prepared in warehouse"}'
+./mvnw test                    # suite rapide sans Docker
+./mvnw -Pit verify             # ajoute les intégrations Testcontainers avec Docker
+cd frontend
+npm ci
+npm run lint
+npm run build
+npx playwright install chromium
+npm test
 ```
 
-### Suivre une commande
+Pour itérer sans reconstruire l’image, démarrer uniquement les dépendances
+avec `docker compose up --wait mongo kafka`, puis lancer
+`KAFKA_SECURITY_PROTOCOL=PLAINTEXT ./mvnw spring-boot:run`. Dans un deuxième
+terminal, `cd frontend && npm run dev` démarre Vite sur le port 5173.
+Sous Windows, le [script PowerShell](scripts/run.ps1) lit le fichier `.env`
+et utilise `mvnw.cmd`.
 
-```bash
-curl http://localhost:8080/api/orders/ORD-1001
-```
+## Périmètre du déploiement
 
----
-
-## 6) Telemetry
-
-- Health: `GET /actuator/health`
-- Metrics: `GET /actuator/metrics`
-- Prometheus scrape: `GET /actuator/prometheus`
-- Compteur custom du job batch : `order_batch_stale_completed`
-- Topic Kafka configurable : `app.kafka.order-status-topic`
-- Cron configurable : `app.jobs.stale-order-completion-cron`
-
----
-
-## 7) Pourquoi c'est clean
-
-- Le **domain** ne dépend de rien (ni Spring, ni Mongo, ni Kafka).
-- L'**application** décrit les ports entrants/sortants + orchestration métier.
-- Les **adapters** traduisent vers REST/Mongo/Kafka.
-- Les règles de transition de statuts sont centralisées dans le domain.
-
----
-
-## 8) Roadmap possible
-
-- Ajouter OpenTelemetry tracing export (OTLP)
-- Ajouter consumer Kafka pour projections read-model
-- Ajouter authentification JWT et multi-tenant
-- Ajouter Testcontainers (Mongo+Kafka) pour tests d'intégration end-to-end
+La démo statique est publiée sur Vercel Hobby pour un usage personnel.
+Le déploiement Kubernetes attend une image référencée par digest, un cluster,
+une base MongoDB et un broker Kafka configurés. Les manifestes créent un
+Service privé. L’exposition HTTPS, les sauvegardes et l’identité des utilisateurs
+relèvent de l’environnement cible. Le compte Basic partagé sert à l’atelier.
+Pour un usage multi-utilisateur, prévoir des identités individuelles et des
+autorisations par commande avant d’ouvrir l’API.
