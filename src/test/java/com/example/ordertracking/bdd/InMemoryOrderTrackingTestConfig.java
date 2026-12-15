@@ -76,6 +76,12 @@ class InMemoryOrderTrackingTestConfig {
         }
 
         @Override
+        public Mono<Map<OrderStatus, Long>> countByStatus() {
+            return Mono.fromSupplier(() -> versions.values().stream().map(List::getLast)
+                    .collect(java.util.stream.Collectors.groupingBy(Order::status, java.util.stream.Collectors.counting())));
+        }
+
+        @Override
         public Flux<Order> findAll(OrderSearchQuery query) {
             // Ce scénario porte sur le statut. Les filtres combinés, le tri et
             // la pagination sont exercés sur le vrai moteur MongoDB en intégration.

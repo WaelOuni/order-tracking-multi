@@ -72,3 +72,28 @@ Fonctionnalité: Suivi d'une commande
     Soit la commande "o-5001" du client "c-6001"
     Quand je consulte la commande "o-5001" sans identifiants
     Alors le code HTTP est 401
+
+  @WF-05 @WF-06
+  Plan du scénario: Traiter un retour uniquement après la livraison
+    Soit la commande "retour-1" du client "c-42"
+    Quand je passe "retour-1" au statut "RETURN_REQUESTED" avec la note "Trop tôt"
+    Alors le code HTTP est 409
+    Quand je passe "retour-1" au statut "PACKED" avec la note "Prêt"
+    Alors le code HTTP est 200
+    Quand je passe "retour-1" au statut "SHIPPED" avec la note "En transit"
+    Alors le code HTTP est 200
+    Quand je passe "retour-1" au statut "DELIVERED" avec la note "Signé"
+    Alors le code HTTP est 200
+    Quand je passe "retour-1" au statut "RETURN_REQUESTED" avec la note "Taille incorrecte"
+    Alors le code HTTP est 200
+    Quand je passe "retour-1" au statut "<décision>" avec la note "<motif>"
+    Alors le code HTTP est 200
+    Et le dernier événement indique "<décision>" avec la note "<motif>"
+    Quand je passe "retour-1" au statut "<décision>" avec la note "Doublon"
+    Alors le code HTTP est 409
+    Et les événements en attente pour "retour-1" sont "CREATED,PACKED,SHIPPED,DELIVERED,RETURN_REQUESTED,<décision>"
+
+    Exemples:
+      | décision        | motif                    |
+      | RETURNED        | Reçu en entrepôt         |
+      | RETURN_DECLINED | Produit non retournable  |

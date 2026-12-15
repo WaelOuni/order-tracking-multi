@@ -32,6 +32,8 @@ import reactor.test.publisher.PublisherProbe;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,7 +85,7 @@ class OrderTrackingControllerTest {
     @Test
     void returnsUpdatedOrderWithTheNewNote() {
         Order packed = ORDER.transitionTo(OrderStatus.PACKED, NOW.plusSeconds(60), "Packed");
-        when(update.updateStatus("o-1", OrderStatus.PACKED, "Packed")).thenReturn(Mono.just(packed));
+        when(update.updateStatus("o-1", OrderStatus.PACKED, "Packed", null)).thenReturn(Mono.just(packed));
 
         client.put().uri("/api/orders/o-1/status").bodyValue(Map.of("status", "PACKED", "note", "Packed"))
                 .exchange().expectStatus().isOk()
@@ -103,7 +105,7 @@ class OrderTrackingControllerTest {
 
     @Test
     void distinguishesABusinessConflictFromABadRequest() {
-        when(update.updateStatus("o-1", OrderStatus.DELIVERED, "Skipped"))
+        when(update.updateStatus("o-1", OrderStatus.DELIVERED, "Skipped", null))
                 .thenReturn(Mono.error(new OrderConflictException("Invalid transition from CREATED to DELIVERED")));
 
         client.put().uri("/api/orders/o-1/status").bodyValue(Map.of("status", "DELIVERED", "note", "Skipped"))
@@ -111,6 +113,36 @@ class OrderTrackingControllerTest {
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
                 .expectBody().jsonPath("$.title").isEqualTo("Business rule violation")
                 .jsonPath("$.detail").isEqualTo("Invalid transition from CREATED to DELIVERED");
+    }
+
+    static Stream<Arguments> invalidBatches() {
+        return Stream.of(Arguments.of(List.of()), Arguments.of(List.of("a", "a")),
+                Arguments.of(List.of("a", "  ")), Arguments.of(List.of("a", "b/c")),
+                Arguments.of(IntStream.rangeClosed(1, 26).mapToObj(Integer::toString).toList()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidBatches")
+    void validatesTheEntireBatchBeforePacking(List<String> ids) {
+        client.post().uri("/api/orders/batch/pack").bodyValue(Map.of("orderIds", ids, "note", "Ready"))
+                .exchange().expectStatus().isBadRequest();
+        verifyNoInteractions(update);
+    }
+
+    @Test
+    void rejectsIncompleteShipmentDetails() {
+        client.put().uri("/api/orders/o-1/status")
+                .bodyValue(Map.of("status", "SHIPPED", "note", "Sent", "shipment", Map.of("carrier", "Post")))
+                .exchange().expectStatus().isBadRequest().expectBody().jsonPath("$.title").isEqualTo("Invalid shipment");
+        verifyNoInteractions(update);
+    }
+
+    @Test
+    void requiresAuthenticationForQueuesAndPacking() {
+        anonymous.get().uri("/api/orders/stats/by-status").exchange().expectStatus().isUnauthorized();
+        anonymous.post().uri("/api/orders/batch/pack").bodyValue(Map.of("orderIds", List.of("a"), "note", "Ready"))
+                .exchange().expectStatus().isUnauthorized();
+        verifyNoInteractions(update, list);
     }
 
     static Stream<Arguments> invalidIds() {

@@ -1,6 +1,7 @@
 package com.example.ordertracking.adapter.in.rest;
 
 import com.example.ordertracking.adapter.in.rest.dto.OrderResponse;
+import com.example.ordertracking.adapter.in.rest.dto.PackOrdersRequest;
 import com.example.ordertracking.adapter.in.rest.dto.RegisterOrderRequest;
 import com.example.ordertracking.adapter.in.rest.dto.UpdateOrderStatusRequest;
 import com.example.ordertracking.application.port.in.ListOrdersUseCase;
@@ -8,6 +9,7 @@ import com.example.ordertracking.application.port.in.RegisterOrderUseCase;
 import com.example.ordertracking.application.port.in.TrackOrderUseCase;
 import com.example.ordertracking.application.port.in.UpdateOrderStatusUseCase;
 import com.example.ordertracking.application.port.out.OrderSearchQuery;
+import com.example.ordertracking.domain.model.OrderStatus;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,6 +26,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -69,8 +73,21 @@ public class OrderTrackingController {
         return list.listOrders(query).map(mapper::toResponse);
     }
 
+    // Deux segments évitent de masquer un identifiant existant tel que "stats".
+    @GetMapping("/stats/by-status")
+    public Mono<Map<OrderStatus, Long>> counts() {
+        return list.countByStatus();
+    }
+
+    @PostMapping(path = "/batch/pack", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<List<UpdateOrderStatusUseCase.PackingResult>> pack(@Valid @RequestBody PackOrdersRequest request) {
+        // Le lot est borné à 25. Attendre la fin avant d'envoyer le 200 en cas de panne technique.
+        return update.packOrders(request.orderIds(), request.note()).collectList();
+    }
+
     @PutMapping(path = "/{id}/status", consumes = MediaType.APPLICATION_JSON_VALUE)
     public Mono<OrderResponse> updateStatus(@PathVariable String id, @Valid @RequestBody UpdateOrderStatusRequest request) {
-        return update.updateStatus(id, request.status(), request.note()).map(mapper::toResponse);
+        return update.updateStatus(id, request.status(), request.note(), request.toShipment())
+                .map(mapper::toResponse);
     }
 }

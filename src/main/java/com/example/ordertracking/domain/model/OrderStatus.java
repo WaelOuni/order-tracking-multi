@@ -5,7 +5,10 @@ public enum OrderStatus {
     PACKED,
     SHIPPED,
     DELIVERED,
-    CANCELLED;
+    CANCELLED,
+    RETURN_REQUESTED,
+    RETURNED,
+    RETURN_DECLINED;
 
     public boolean canTransitionTo(OrderStatus target) {
         return OrderStatusTransitions.canTransition(this, target);

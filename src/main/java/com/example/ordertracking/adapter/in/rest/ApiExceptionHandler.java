@@ -3,6 +3,8 @@ package com.example.ordertracking.adapter.in.rest;
 import com.example.ordertracking.application.port.out.OrderSearchQuery;
 import com.example.ordertracking.domain.model.OrderConflictException;
 import com.example.ordertracking.domain.model.OrderNotFoundException;
+import com.example.ordertracking.domain.model.OrderStatus;
+import com.example.ordertracking.domain.model.Shipment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,6 +24,11 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Business rule violation", ex.getMessage());
     }
 
+    @ExceptionHandler(Shipment.InvalidShipment.class)
+    public ProblemDetail shipment(Shipment.InvalidShipment ex) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid shipment", ex.getMessage());
+    }
+
     @ExceptionHandler(OrderSearchQuery.InvalidFilter.class)
     public ProblemDetail filter(OrderSearchQuery.InvalidFilter ex) {
         return problem(HttpStatus.BAD_REQUEST, "Invalid filter", ex.getMessage());
@@ -38,7 +45,7 @@ public class ApiExceptionHandler {
     public ProblemDetail input() {
         // Ne pas exposer les détails internes de décodage ou la charge utile envoyée.
         return problem(HttpStatus.BAD_REQUEST, "Invalid request",
-                "Check JSON, query parameters and status (CREATED, PACKED, SHIPPED, DELIVERED or CANCELLED)");
+                "Check JSON, query parameters and status " + java.util.Arrays.toString(OrderStatus.values()));
     }
 
     private ProblemDetail problem(HttpStatus status, String title, String detail) {

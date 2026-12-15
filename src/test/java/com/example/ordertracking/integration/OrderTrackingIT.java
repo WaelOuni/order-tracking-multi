@@ -168,6 +168,42 @@ class OrderTrackingIT {
     }
 
     @Test
+    void packsOnlyEligibleOrdersThenPersistsShipmentAndReturn() {
+        register("wf-1", "c-wf").expectStatus().isCreated();
+        register("wf-2", "c-wf").expectStatus().isCreated();
+        transition("wf-2", "CANCELLED").expectStatus().isOk();
+        http.post().uri("/api/orders/batch/pack")
+                .bodyValue(Map.of("orderIds", List.of("wf-1", "absent", "wf-2"), "note", "Batch #42"))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$[0].orderId").isEqualTo("wf-1").jsonPath("$[0].outcome").isEqualTo("PACKED")
+                .jsonPath("$[1].outcome").isEqualTo("NOT_FOUND")
+                .jsonPath("$[2].outcome").isEqualTo("CONFLICT");
+
+        var shipment = Map.of("carrier", "Post", "trackingNumber", "00123");
+        http.put().uri("/api/orders/wf-1/status")
+                .bodyValue(Map.of("status", "CANCELLED", "shipment", shipment, "note", "Incorrect"))
+                .exchange().expectStatus().isBadRequest();
+        http.put().uri("/api/orders/wf-1/status")
+                .bodyValue(Map.of("status", "SHIPPED", "shipment", shipment, "note", "Sent"))
+                .exchange().expectStatus().isOk();
+        transition("wf-1", "DELIVERED").expectStatus().isOk();
+        transition("wf-1", "RETURN_REQUESTED").expectStatus().isOk();
+        http.get().uri("/api/orders/stats/by-status").exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.RETURN_REQUESTED").isEqualTo(1)
+                .jsonPath("$.RETURN_DECLINED").isEqualTo(0);
+        transition("wf-1", "RETURNED").expectStatus().isOk();
+        http.get().uri("/api/orders/wf-1").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.history[1].note").isEqualTo("Batch #42")
+                .jsonPath("$.history[2].shipment.carrier").isEqualTo("Post")
+                .jsonPath("$.history[2].shipment.trackingNumber").isEqualTo("00123")
+                .jsonPath("$.history[5].status").isEqualTo("RETURNED");
+        http.get().uri("/api/orders/stats/by-status").exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.RETURN_REQUESTED").isEqualTo(0).jsonPath("$.RETURNED").isEqualTo(1);
+        assertThat(consumeEvents("wf-1", 6)).extracting(event -> event.path("status").asString())
+                .containsExactly("CREATED", "PACKED", "SHIPPED", "DELIVERED", "RETURN_REQUESTED", "RETURNED");
+    }
+
+    @Test
     void streamsOrdersAsNdjson() {
         register("stream-1", "c-3").expectStatus().isCreated();
         register("stream-2", "c-3").expectStatus().isCreated();

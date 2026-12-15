@@ -13,6 +13,7 @@ import org.bson.Document;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.ReactiveMongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -21,6 +22,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import static org.springframework.data.mongodb.core.query.Criteria.where;
@@ -68,6 +70,15 @@ public class OrderMongoAdapter implements LoadOrderPort, SaveOrderPort, LoadStal
     public Flux<Order> findShippedBefore(Instant before) {
         Query stale = query(where("status").is(OrderStatus.SHIPPED.name()).and("updatedAt").lt(before));
         return mongo.find(stale, OrderDocument.class).map(OrderDocument::toDomain);
+    }
+
+    @Override
+    public Mono<Map<OrderStatus, Long>> countByStatus() {
+        // Une seule agrégation sur toutes les commandes, sans transférer les historiques.
+        var counts = Aggregation.newAggregation(Aggregation.group("status").count().as("count"));
+        return mongo.aggregate(counts, OrderDocument.class, Document.class)
+                .collectMap(row -> OrderStatus.valueOf(row.getString("_id")),
+                        row -> ((Number) row.get("count")).longValue());
     }
 
     @Override

@@ -58,7 +58,7 @@ class OrderTrackingServiceTest {
     @Test
     void anEmptyLookupDoesNotWriteAnything() {
         when(reader.findById("unknown")).thenReturn(Mono.empty());
-        StepVerifier.create(service.updateStatus("unknown", OrderStatus.PACKED, "Packed"))
+        StepVerifier.create(service.updateStatus("unknown", OrderStatus.PACKED, "Packed", null))
                 .expectError(OrderNotFoundException.class).verify();
         verifyNoInteractions(writer);
     }
@@ -68,7 +68,7 @@ class OrderTrackingServiceTest {
         Order packed = NEW_ORDER.transitionTo(OrderStatus.PACKED, NOW, "Packed");
         when(reader.findById("o-1")).thenReturn(Mono.just(NEW_ORDER));
         when(writer.update(packed, OrderStatus.CREATED)).thenReturn(Mono.just(packed));
-        StepVerifier.create(service.updateStatus("o-1", OrderStatus.PACKED, "Packed"))
+        StepVerifier.create(service.updateStatus("o-1", OrderStatus.PACKED, "Packed", null))
                 .expectNext(packed).verifyComplete();
     }
 

@@ -20,12 +20,15 @@ class OrderStatusTransitionsTest {
     @ParameterizedTest
     @EnumSource(OrderStatus.class)
     void onlyTheSpecifiedTransitionsExist(OrderStatus target) {
-        // Les cinq cibles multipliées par les cinq sources couvrent aussi les auto-transitions.
+        // Les huit cibles multipliées par les huit sources couvrent aussi les auto-transitions.
         assertThat(CREATED.canTransitionTo(target)).isEqualTo(target == PACKED || target == CANCELLED);
         assertThat(PACKED.canTransitionTo(target)).isEqualTo(target == SHIPPED || target == CANCELLED);
         assertThat(SHIPPED.canTransitionTo(target)).isEqualTo(target == DELIVERED);
         assertThat(CANCELLED.canTransitionTo(target)).isFalse();
-        assertThat(DELIVERED.canTransitionTo(target)).isFalse();
+        assertThat(DELIVERED.canTransitionTo(target)).isEqualTo(target == RETURN_REQUESTED);
+        assertThat(RETURN_REQUESTED.canTransitionTo(target)).isEqualTo(target == RETURNED || target == RETURN_DECLINED);
+        assertThat(RETURNED.canTransitionTo(target)).isFalse();
+        assertThat(RETURN_DECLINED.canTransitionTo(target)).isFalse();
     }
 
     @Test

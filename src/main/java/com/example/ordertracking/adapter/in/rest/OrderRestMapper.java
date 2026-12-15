@@ -15,7 +15,7 @@ public class OrderRestMapper {
                 order.status().name(),
                 order.createdAt(),
                 order.updatedAt(),
-                order.history().stream().map(e -> new TrackingEventResponse(e.status(), e.occurredAt(), e.note())).toList()
+                order.history().stream().map(e -> new TrackingEventResponse(e.status(), e.occurredAt(), e.note(), e.shipment())).toList()
         );
     }
 }
