@@ -12,7 +12,7 @@ runs:
       working-directory: frontend
       run: |
         npm ci
-        npx playwright install --with-deps chromium
+        ../scripts/ci-browser.sh
     - shell: bash
       run: |
         export APP_SECURITY_USER=test
