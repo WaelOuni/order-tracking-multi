@@ -1,27 +1,38 @@
 package com.example.ordertracking.adapter.out.kafka;
 
-import com.example.ordertracking.domain.model.Order;
+import com.example.ordertracking.application.port.out.OrderEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.kafka.support.SendResult;
+import reactor.test.StepVerifier;
 
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+
+import static org.mockito.Mockito.*;
 
 class KafkaOrderEventPublisherTest {
-
-    @SuppressWarnings("unchecked")
-    private final KafkaTemplate<String, OrderStatusChangedEvent> kafkaTemplate = mock(KafkaTemplate.class);
+    private final KafkaTemplate<String, OrderEvent> kafka = mock();
+    private final KafkaOrderEventPublisher publisher = new KafkaOrderEventPublisher(kafka, "orders");
+    private final OrderEvent event = new OrderEvent("o-1", "c-1", "PACKED", Instant.EPOCH, "event-2", 2);
 
     @Test
-    void shouldPublishStatusEvent() {
-        KafkaOrderEventPublisher publisher = new KafkaOrderEventPublisher(kafkaTemplate);
-        ReflectionTestUtils.setField(publisher, "topic", "order.status.changed");
-        Order order = Order.create("o-kafka", "c-kafka");
+    void waitsForTheAcknowledgementAndPropagatesAsynchronousFailure() {
+        var ack = new CompletableFuture<SendResult<String, OrderEvent>>();
+        when(kafka.send("orders", "o-1", event)).thenReturn(ack);
+        var publication = publisher.publishStatusChanged(event);
+        verifyNoInteractions(kafka);
+        StepVerifier.create(publication)
+                .then(() -> ack.completeExceptionally(new IllegalStateException("broker unavailable")))
+                .expectErrorMessage("broker unavailable").verify(Duration.ofSeconds(3));
+        verify(kafka).send("orders", "o-1", event);
+    }
 
-        publisher.publishStatusChanged(order);
-
-        verify(kafkaTemplate).send(eq("order.status.changed"), eq("o-kafka"), org.mockito.ArgumentMatchers.any(OrderStatusChangedEvent.class));
+    @Test
+    void forwardsSynchronousSendErrorsAsSignals() {
+        when(kafka.send("orders", "o-1", event)).thenThrow(new IllegalArgumentException("bad config"));
+        StepVerifier.create(publisher.publishStatusChanged(event)).expectErrorMessage("bad config")
+                .verify(Duration.ofSeconds(3));
     }
 }

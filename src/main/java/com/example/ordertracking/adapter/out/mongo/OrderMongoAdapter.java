@@ -2,84 +2,104 @@ package com.example.ordertracking.adapter.out.mongo;
 
 import com.example.ordertracking.application.port.out.LoadOrderPort;
 import com.example.ordertracking.application.port.out.LoadStaleOrdersPort;
+import com.example.ordertracking.application.port.out.OrderEvent;
 import com.example.ordertracking.application.port.out.OrderSearchQuery;
 import com.example.ordertracking.application.port.out.SaveOrderPort;
 import com.example.ordertracking.application.port.out.SearchOrdersPort;
 import com.example.ordertracking.domain.model.Order;
+import com.example.ordertracking.domain.model.OrderConflictException;
 import com.example.ordertracking.domain.model.OrderStatus;
-import lombok.RequiredArgsConstructor;
+import org.bson.Document;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.ReactiveMongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
+import java.util.regex.Pattern;
+
+import static org.springframework.data.mongodb.core.query.Criteria.where;
+import static org.springframework.data.mongodb.core.query.Query.query;
 
 @Component
-@RequiredArgsConstructor
 public class OrderMongoAdapter implements LoadOrderPort, SaveOrderPort, LoadStaleOrdersPort, SearchOrdersPort {
+    private final ReactiveMongoTemplate mongo;
 
-    private final SpringDataOrderRepository repository;
-    private final OrderDocumentMapper mapper;
-    private final MongoTemplate mongoTemplate;
-
-
-    @Override
-    public Optional<Order> findById(String orderId) {
-        return repository.findById(orderId).map(mapper::toDomain);
+    public OrderMongoAdapter(ReactiveMongoTemplate mongo) {
+        this.mongo = mongo;
     }
 
     @Override
-    public Order save(Order order) {
-        return mapper.toDomain(repository.save(mapper.toDocument(order)));
+    public Mono<Order> findById(String orderId) {
+        return mongo.findById(orderId, OrderDocument.class).map(OrderDocument::toDomain);
     }
 
     @Override
-    public List<Order> findShippedBefore(Instant before) {
-        return repository.findByStatusAndUpdatedAtBefore(OrderStatus.SHIPPED.name(), before)
-                .stream()
-                .map(mapper::toDomain)
-                .toList();
+    public Mono<Order> insert(Order order) {
+        return mongo.insert(OrderDocument.initial(order))
+                .map(OrderDocument::toDomain)
+                .onErrorMap(DuplicateKeyException.class,
+                        ex -> new OrderConflictException("Order already exists: " + order.id()));
     }
 
     @Override
-    public List<Order> findAll(OrderSearchQuery query) {
-        Query mongoQuery = new Query();
-        if (query.orderIdContains() != null && !query.orderIdContains().isBlank()) {
-            mongoQuery.addCriteria(Criteria.where("_id").regex(containsIgnoreCase(query.orderIdContains())));
+    public Mono<Order> update(Order order, OrderStatus expectedStatus) {
+        // Le graphe métier ne comporte aucun cycle. Le statut lu sert donc de verrou optimiste.
+        Query unchanged = query(where("_id").is(order.id()).and("status").is(expectedStatus.name()));
+        Update change = new Update()
+                .set("status", order.status().name())
+                .set("updatedAt", order.updatedAt())
+                .push("history", order.history().getLast())
+                .push("outbox", OrderEvent.from(order))
+                // Initialise les anciens documents et préserve tout bail encore actif.
+                .max("nextAttemptAt", Instant.now());
+        return mongo.updateFirst(unchanged, change, OrderDocument.class)
+                .flatMap(result -> result.getMatchedCount() == 1
+                        ? Mono.just(order)
+                        : Mono.error(new OrderConflictException("Order has changed: " + order.id())));
+    }
+
+    @Override
+    public Flux<Order> findShippedBefore(Instant before) {
+        Query stale = query(where("status").is(OrderStatus.SHIPPED.name()).and("updatedAt").lt(before));
+        return mongo.find(stale, OrderDocument.class).map(OrderDocument::toDomain);
+    }
+
+    @Override
+    public Flux<Order> findAll(OrderSearchQuery filters) {
+        Query search = new Query();
+        if (filters.orderIdContains() != null && !filters.orderIdContains().isBlank()) {
+            // Les anciens @Id de 24 chiffres hexadécimaux ont pu devenir des ObjectId BSON.
+            Document match = new Document("input", new Document("$toString", "$_id"))
+                    .append("regex", Pattern.quote(filters.orderIdContains())).append("options", "i");
+            search.addCriteria(Criteria.expr(() -> new Document("$regexMatch", match)));
         }
-        if (query.customerIdContains() != null && !query.customerIdContains().isBlank()) {
-            mongoQuery.addCriteria(Criteria.where("customerId").regex(containsIgnoreCase(query.customerIdContains())));
+        if (filters.customerIdContains() != null && !filters.customerIdContains().isBlank()) {
+            search.addCriteria(where("customerId").regex(Pattern.quote(filters.customerIdContains()), "i"));
         }
-        if (query.status() != null && !query.status().isBlank()) {
-            mongoQuery.addCriteria(Criteria.where("status").is(query.status()));
+        if (filters.status() != null) {
+            search.addCriteria(where("status").is(filters.status()));
         }
-        if (query.updatedFrom() != null || query.updatedTo() != null) {
-            Criteria range = Criteria.where("updatedAt");
-            if (query.updatedFrom() != null) {
-                range = range.gte(query.updatedFrom());
+        if (filters.updatedFrom() != null || filters.updatedTo() != null) {
+            Criteria range = where("updatedAt");
+            if (filters.updatedFrom() != null) {
+                range.gte(filters.updatedFrom());
             }
-            if (query.updatedTo() != null) {
-                range = range.lte(query.updatedTo());
+            if (filters.updatedTo() != null) {
+                range.lte(filters.updatedTo());
             }
-            mongoQuery.addCriteria(range);
+            search.addCriteria(range);
         }
-        Sort.Direction direction = "asc".equalsIgnoreCase(query.sortDir()) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        String sortField = "createdAt".equalsIgnoreCase(query.sortBy()) ? "createdAt" : "updatedAt";
-        mongoQuery.with(Sort.by(direction, sortField));
-        mongoQuery.skip((long) query.page() * query.size());
-        mongoQuery.limit(query.size());
 
-        return mongoTemplate.find(mongoQuery, OrderDocument.class)
-                .stream()
-                .map(mapper::toDomain)
-                .toList();
-    }
-
-    private String containsIgnoreCase(String value) {
-        return "(?i).*" + java.util.regex.Pattern.quote(value) + ".*";
+        // _id départage les dates égales, y compris si plusieurs écritures ont lieu à la même ms.
+        search.with(Sort.by(Sort.Direction.fromString(filters.sortDir()), filters.sortBy(), "_id"))
+                .skip((long) filters.page() * filters.size())
+                .limit(filters.size());
+        return mongo.find(search, OrderDocument.class).map(OrderDocument::toDomain);
     }
 }

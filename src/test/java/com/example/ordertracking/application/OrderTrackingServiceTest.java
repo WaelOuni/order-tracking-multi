@@ -2,94 +2,108 @@ package com.example.ordertracking.application;
 
 import com.example.ordertracking.application.port.out.LoadOrderPort;
 import com.example.ordertracking.application.port.out.LoadStaleOrdersPort;
-import com.example.ordertracking.application.port.out.PublishOrderEventPort;
+import com.example.ordertracking.application.port.out.OrderSearchQuery;
 import com.example.ordertracking.application.port.out.SaveOrderPort;
 import com.example.ordertracking.application.port.out.SearchOrdersPort;
 import com.example.ordertracking.application.service.OrderTrackingService;
 import com.example.ordertracking.domain.model.Order;
+import com.example.ordertracking.domain.model.OrderConflictException;
+import com.example.ordertracking.domain.model.OrderNotFoundException;
 import com.example.ordertracking.domain.model.OrderStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentMatchers;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+import reactor.test.publisher.TestPublisher;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
+import java.time.ZoneOffset;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
 class OrderTrackingServiceTest {
-
-    @Mock
-    private LoadOrderPort loadOrderPort;
-    @Mock
-    private SaveOrderPort saveOrderPort;
-    @Mock
-    private PublishOrderEventPort publishOrderEventPort;
-    @Mock
-    private LoadStaleOrdersPort loadStaleOrdersPort;
-    @Mock
-    private SearchOrdersPort searchOrdersPort;
-
+    private static final Instant NOW = Instant.parse("2026-01-30T12:00:00Z");
+    private static final Order NEW_ORDER = Order.create("o-1", "c-1", NOW);
+    private final LoadOrderPort reader = mock();
+    private final SaveOrderPort writer = mock();
+    private final LoadStaleOrdersPort stale = mock();
+    private final SearchOrdersPort search = mock();
     private OrderTrackingService service;
 
     @BeforeEach
     void setUp() {
-        service = new OrderTrackingService(
-                loadOrderPort,
-                saveOrderPort,
-                publishOrderEventPort,
-                loadStaleOrdersPort,
-                searchOrdersPort
-        );
-    }
-
-
-    @Test
-    void shouldRejectDuplicateOrderRegistration() {
-        Order existing = Order.create("o-dup", "c-1");
-        when(loadOrderPort.findById("o-dup")).thenReturn(Optional.of(existing));
-
-        IllegalStateException ex = org.junit.jupiter.api.Assertions.assertThrows(
-                IllegalStateException.class,
-                () -> service.register("o-dup", "c-1")
-        );
-
-        assertEquals("Order already exists: o-dup", ex.getMessage());
+        service = new OrderTrackingService(reader, writer, stale, search, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
-    void shouldUpdateStatusAndPublish() {
-        Order order = Order.create("o-123", "c-9");
-        when(loadOrderPort.findById("o-123")).thenReturn(Optional.of(order));
-        when(saveOrderPort.save(ArgumentMatchers.any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        Order updated = service.updateStatus("o-123", OrderStatus.PACKED, "warehouse packed");
-
-        assertEquals(OrderStatus.PACKED, updated.status());
-        verify(publishOrderEventPort, times(1)).publishStatusChanged(updated);
+    void insertsOnlyOnSubscriptionWithoutAReadBeforeWrite() {
+        when(writer.insert(NEW_ORDER)).thenReturn(Mono.just(NEW_ORDER));
+        Mono<Order> registration = service.register("o-1", "c-1");
+        verifyNoInteractions(reader, writer);
+        StepVerifier.create(registration).expectNext(NEW_ORDER).verifyComplete();
+        verify(writer).insert(NEW_ORDER);
+        verifyNoInteractions(reader);
     }
 
     @Test
-    void batchShouldCompleteStaleShippedOrders() {
-        Order stale = Order.create("o-999", "c-2");
-        stale.transitionTo(OrderStatus.PACKED, Instant.now().minusSeconds(10000), "Packed");
-        stale.transitionTo(OrderStatus.SHIPPED, Instant.now().minusSeconds(9000), "Shipped");
+    void propagatesDuplicateKeyConflictsWithoutRetryingTheCommand() {
+        when(writer.insert(NEW_ORDER)).thenReturn(Mono.error(new OrderConflictException("Order already exists: o-1")));
+        StepVerifier.create(service.register("o-1", "c-1")).expectErrorMessage("Order already exists: o-1").verify();
+        verify(writer).insert(NEW_ORDER);
+    }
 
-        when(loadStaleOrdersPort.findShippedBefore(ArgumentMatchers.any(Instant.class))).thenReturn(List.of(stale));
-        when(saveOrderPort.save(ArgumentMatchers.any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    @Test
+    void anEmptyLookupDoesNotWriteAnything() {
+        when(reader.findById("unknown")).thenReturn(Mono.empty());
+        StepVerifier.create(service.updateStatus("unknown", OrderStatus.PACKED, "Packed"))
+                .expectError(OrderNotFoundException.class).verify();
+        verifyNoInteractions(writer);
+    }
 
-        int processed = service.autoCompleteDeliveredForStaleShippedOrders();
+    @Test
+    void savesWithTheStatusReadBeforeTheTransition() {
+        Order packed = NEW_ORDER.transitionTo(OrderStatus.PACKED, NOW, "Packed");
+        when(reader.findById("o-1")).thenReturn(Mono.just(NEW_ORDER));
+        when(writer.update(packed, OrderStatus.CREATED)).thenReturn(Mono.just(packed));
+        StepVerifier.create(service.updateStatus("o-1", OrderStatus.PACKED, "Packed"))
+                .expectNext(packed).verifyComplete();
+    }
 
-        assertEquals(1, processed);
-        assertEquals(OrderStatus.DELIVERED, stale.status());
-        verify(publishOrderEventPort).publishStatusChanged(stale);
+    @Test
+    void pageHonoursDemandAndCancellation() {
+        var filters = new OrderSearchQuery(null, null, null, null, null, 0, 5, null, null);
+        TestPublisher<Order> source = TestPublisher.create();
+        when(search.findAll(filters)).thenReturn(source.flux());
+        // Partir d'une demande nulle permet de repérer une collecte implicite de toute la page.
+        StepVerifier.create(service.listOrders(filters), 0)
+                .then(() -> source.assertMaxRequested(0))
+                .thenRequest(1)
+                .then(() -> source.assertMaxRequested(1).next(NEW_ORDER))
+                .expectNext(NEW_ORDER)
+                .thenCancel().verify(Duration.ofSeconds(2));
+        source.assertCancelled();
+    }
+
+    @Test
+    void batchCountsOnlySuccessfulWritesAndRecomputesTheLookupAtEveryRun() {
+        Instant limit = NOW.minus(Duration.ofDays(7));
+        Order a = shipment("a", limit.minusSeconds(1));
+        Order b = shipment("b", limit.minusSeconds(1));
+        when(stale.findShippedBefore(limit)).thenReturn(Flux.just(a, b)).thenReturn(Flux.empty());
+        when(writer.update(argThat(o -> o != null && o.id().equals("a")), eq(OrderStatus.SHIPPED)))
+                .thenReturn(Mono.error(new OrderConflictException("concurrent job")));
+        var delivered = b.transitionTo(OrderStatus.DELIVERED, NOW, "Auto-complete by batch job");
+        when(writer.update(delivered, OrderStatus.SHIPPED)).thenReturn(Mono.just(delivered));
+
+        Mono<Long> scheduled = service.autoCompleteDeliveredForStaleShippedOrders();
+        StepVerifier.create(Flux.concat(scheduled, scheduled)).expectNext(1L, 0L).verifyComplete();
+    }
+
+    private static Order shipment(String id, Instant at) {
+        return Order.create(id, "c-1", at).transitionTo(OrderStatus.PACKED, at, "Packed")
+                .transitionTo(OrderStatus.SHIPPED, at, "Shipped");
     }
 }

@@ -1,7 +1,7 @@
 package com.example.ordertracking.application.port.out;
 
-import com.example.ordertracking.domain.model.Order;
+import reactor.core.publisher.Mono;
 
 public interface PublishOrderEventPort {
-    void publishStatusChanged(Order order);
+    Mono<Void> publishStatusChanged(OrderEvent event);
 }

@@ -7,70 +7,71 @@ import com.example.ordertracking.application.port.in.UpdateOrderStatusUseCase;
 import com.example.ordertracking.application.port.out.LoadOrderPort;
 import com.example.ordertracking.application.port.out.LoadStaleOrdersPort;
 import com.example.ordertracking.application.port.out.OrderSearchQuery;
-import com.example.ordertracking.application.port.out.PublishOrderEventPort;
 import com.example.ordertracking.application.port.out.SaveOrderPort;
 import com.example.ordertracking.application.port.out.SearchOrdersPort;
 import com.example.ordertracking.domain.model.Order;
+import com.example.ordertracking.domain.model.OrderConflictException;
+import com.example.ordertracking.domain.model.OrderNotFoundException;
 import com.example.ordertracking.domain.model.OrderStatus;
-import io.micrometer.observation.annotation.Observed;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
-import java.time.Instant;
+import java.time.Clock;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 
 @Service
-@Observed(name = "order.tracking.service")
-@RequiredArgsConstructor
-public class OrderTrackingService implements RegisterOrderUseCase, TrackOrderUseCase, UpdateOrderStatusUseCase, ListOrdersUseCase {
+public class OrderTrackingService implements RegisterOrderUseCase, TrackOrderUseCase,
+        UpdateOrderStatusUseCase, ListOrdersUseCase {
+    private final LoadOrderPort reader;
+    private final SaveOrderPort writer;
+    private final LoadStaleOrdersPort staleOrders;
+    private final SearchOrdersPort search;
+    private final Clock clock;
 
-    private final LoadOrderPort loadOrderPort;
-    private final SaveOrderPort saveOrderPort;
-    private final PublishOrderEventPort publishOrderEventPort;
-    private final LoadStaleOrdersPort loadStaleOrdersPort;
-    private final SearchOrdersPort searchOrdersPort;
-
-
-    @Override
-    public Order register(String orderId, String customerId) {
-        loadOrderPort.findById(orderId).ifPresent(existing -> {
-            throw new IllegalStateException("Order already exists: " + orderId);
-        });
-        Order order = Order.create(orderId, customerId);
-        Order saved = saveOrderPort.save(order);
-        publishOrderEventPort.publishStatusChanged(saved);
-        return saved;
+    public OrderTrackingService(LoadOrderPort reader, SaveOrderPort writer,
+                                LoadStaleOrdersPort staleOrders, SearchOrdersPort search, Clock clock) {
+        this.reader = reader;
+        this.writer = writer;
+        this.staleOrders = staleOrders;
+        this.search = search;
+        this.clock = clock;
     }
 
     @Override
-    public Order getById(String orderId) {
-        return loadOrderPort.findById(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+    public Mono<Order> register(String orderId, String customerId) {
+        // defer repousse l'horodatage et l'écriture au moment de la souscription.
+        // L'unicité est garantie par insert, même si deux requêtes arrivent ensemble.
+        return Mono.defer(() -> writer.insert(Order.create(orderId, customerId, clock.instant())));
     }
 
     @Override
-    public Order updateStatus(String orderId, OrderStatus target, String note) {
-        Order order = getById(orderId);
-        order.transitionTo(target, Instant.now(), note);
-        Order saved = saveOrderPort.save(order);
-        publishOrderEventPort.publishStatusChanged(saved);
-        return saved;
+    public Mono<Order> getById(String orderId) {
+        return reader.findById(orderId)
+                .switchIfEmpty(Mono.error(() -> new OrderNotFoundException(orderId)));
     }
 
     @Override
-    public List<Order> listOrders(OrderSearchQuery query) {
-        return searchOrdersPort.findAll(query);
+    public Mono<Order> updateStatus(String orderId, OrderStatus target, String note) {
+        return getById(orderId).flatMap(order -> transition(order, target, note));
     }
 
-    public int autoCompleteDeliveredForStaleShippedOrders() {
-        Instant threshold = Instant.now().minus(7, ChronoUnit.DAYS);
-        List<Order> staleOrders = loadStaleOrdersPort.findShippedBefore(threshold);
-        staleOrders.forEach(order -> {
-            order.transitionTo(OrderStatus.DELIVERED, Instant.now(), "Auto-complete by batch job");
-            Order saved = saveOrderPort.save(order);
-            publishOrderEventPort.publishStatusChanged(saved);
-        });
-        return staleOrders.size();
+    private Mono<Order> transition(Order order, OrderStatus target, String note) {
+        Order changed = order.transitionTo(target, clock.instant(), note);
+        return writer.update(changed, order.status());
+    }
+
+    @Override
+    public Flux<Order> listOrders(OrderSearchQuery query) {
+        return search.findAll(query);
+    }
+
+    public Mono<Long> autoCompleteDeliveredForStaleShippedOrders() {
+        // Spring réutilise le Publisher planifié. Il faut recalculer la borne à chaque passage.
+        return Flux.defer(() -> staleOrders.findShippedBefore(clock.instant().minus(7, ChronoUnit.DAYS)))
+                .flatMap(order -> transition(order, OrderStatus.DELIVERED, "Auto-complete by batch job")
+                        // Un autre réplica a déjà traité cette commande. Continuer avec les autres.
+                        .onErrorResume(OrderConflictException.class, ignored -> Mono.empty()), 4)
+                .count();
     }
 }

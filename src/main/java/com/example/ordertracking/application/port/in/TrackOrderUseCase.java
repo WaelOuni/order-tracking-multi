@@ -1,7 +1,8 @@
 package com.example.ordertracking.application.port.in;
 
 import com.example.ordertracking.domain.model.Order;
+import reactor.core.publisher.Mono;
 
 public interface TrackOrderUseCase {
-    Order getById(String orderId);
+    Mono<Order> getById(String orderId);
 }
