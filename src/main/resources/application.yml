@@ -1,9 +1,8 @@
 spring:
   application:
     name: order-tracking
-  data:
-    mongodb:
-      uri: ${MONGODB_URI:mongodb://localhost:27017/order_tracking}
+  mongodb:
+    uri: ${MONGODB_URI:mongodb://localhost:27017/order_tracking}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     client-id: ${KAFKA_CLIENT_ID:order-tracking}
@@ -12,38 +11,50 @@ spring:
       sasl.mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
       sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
       client.dns.lookup: ${KAFKA_CLIENT_DNS_LOOKUP:use_all_dns_ips}
-      session.timeout.ms: ${KAFKA_SESSION_TIMEOUT_MS:45000}
     producer:
-      acks: ${KAFKA_ACKS:all}
-
-springdoc:
-  swagger-ui:
-    enabled: false
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        spring.json.add.type.headers: false
+        enable.idempotence: true
+        max.block.ms: 5000
+        delivery.timeout.ms: 30000
+        request.timeout.ms: 10000
+  lifecycle:
+    timeout-per-shutdown-phase: 25s
 
 server:
   port: ${PORT:8080}
+  shutdown: graceful
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,mongo
   metrics:
     tags:
       application: ${spring.application.name}
-
-logging:
-  level:
-    com.example.ordertracking: INFO
 
 app:
   cors:
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
   security:
     user:
-      name: ${APP_SECURITY_USER:api-user}
-      password: ${APP_SECURITY_PASSWORD:change-me}
+      name: ${APP_SECURITY_USER}
+      password: ${APP_SECURITY_PASSWORD}
   kafka:
-    order-status-topic: order.status.changed
+    order-status-topic: ${KAFKA_ORDER_STATUS_TOPIC:order.status.changed}
+  outbox:
+    delay: 2s
+    lease: 60s
   jobs:
     stale-order-completion-cron: "0 0/30 * * * *"

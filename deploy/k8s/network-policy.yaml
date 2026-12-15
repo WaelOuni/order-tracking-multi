@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-tracking
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: order-tracking
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        # Étiqueter explicitement les namespaces de la passerelle ou du
+        # collecteur de métriques autorisés à entrer dans l'application.
+        - namespaceSelector:
+            matchLabels:
+              order-tracking-client: "true"
+      ports:
+        - protocol: TCP
+          port: 8080

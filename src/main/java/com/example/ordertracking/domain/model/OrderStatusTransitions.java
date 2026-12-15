@@ -9,7 +9,10 @@ public final class OrderStatusTransitions {
             OrderStatus.CREATED, EnumSet.of(OrderStatus.PACKED, OrderStatus.CANCELLED),
             OrderStatus.PACKED, EnumSet.of(OrderStatus.SHIPPED, OrderStatus.CANCELLED),
             OrderStatus.SHIPPED, EnumSet.of(OrderStatus.DELIVERED),
-            OrderStatus.DELIVERED, EnumSet.noneOf(OrderStatus.class),
+            OrderStatus.DELIVERED, EnumSet.of(OrderStatus.RETURN_REQUESTED),
+            OrderStatus.RETURN_REQUESTED, EnumSet.of(OrderStatus.RETURNED, OrderStatus.RETURN_DECLINED),
+            OrderStatus.RETURNED, EnumSet.noneOf(OrderStatus.class),
+            OrderStatus.RETURN_DECLINED, EnumSet.noneOf(OrderStatus.class),
             OrderStatus.CANCELLED, EnumSet.noneOf(OrderStatus.class)
     );
 

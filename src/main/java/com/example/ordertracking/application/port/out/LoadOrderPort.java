@@ -1,9 +1,8 @@
 package com.example.ordertracking.application.port.out;
 
 import com.example.ordertracking.domain.model.Order;
-
-import java.util.Optional;
+import reactor.core.publisher.Mono;
 
 public interface LoadOrderPort {
-    Optional<Order> findById(String orderId);
+    Mono<Order> findById(String orderId);
 }

@@ -15,4 +15,10 @@ if (Test-Path $envFile) {
         }
 }
 
-mvn spring-boot:run
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
+    & (Join-Path $root "mvnw.cmd") spring-boot:run
+} finally {
+    Pop-Location
+}

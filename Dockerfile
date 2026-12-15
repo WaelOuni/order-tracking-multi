@@ -1,33 +1,27 @@
-# ---- Frontend build stage ----
-FROM node:20-alpine AS frontend-build
-WORKDIR /app/frontend
-COPY frontend/package.json frontend/package-lock.json* ./
-RUN npm install
-COPY frontend ./
-ARG VITE_API_BASE_URL=""
-ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
-RUN npm run build
+# Les montages BuildKit « rw » sont temporaires. Seuls les résultats copiés
+# hors de /src restent dans les couches, sans node_modules ni sources.
+FROM node:24-bookworm-slim AS console
+RUN --mount=type=bind,source=frontend,target=/src,rw \
+    --mount=type=cache,target=/root/.npm \
+    cd /src && npm ci --no-audit --no-fund && npm run build && cp -R dist /dist
 
-# ---- Backend build stage ----
-FROM maven:3.9.9-eclipse-temurin-21 AS backend-build
-WORKDIR /app
+FROM eclipse-temurin:25-jdk-alpine AS backend
+# La CI exécute verify séparément avec Docker pour Testcontainers. Le build
+# embarque la console dans le JAR, qui la sert sur la même origine que /api.
+RUN --mount=type=bind,target=/src,rw \
+    --mount=type=bind,from=console,source=/dist,target=/dist \
+    --mount=type=cache,target=/root/.m2 \
+    cd /src && mkdir -p src/main/resources/static \
+    && cp -R /dist/. src/main/resources/static/ \
+    && sh mvnw -B -ntp -Dmaven.test.skip=true package \
+    && cp target/order-tracking.jar /app.jar
 
-COPY pom.xml ./
-RUN mvn -q -DskipTests dependency:go-offline
-
-COPY src src
-
-# Copy frontend build into Spring Boot static resources
-COPY --from=frontend-build /app/frontend/dist src/main/resources/static
-
-RUN mvn -q -Dmaven.test.skip=true clean package
-
-# ---- Runtime stage ----
-FROM eclipse-temurin:21-jre
-WORKDIR /app
-
-COPY --from=backend-build /app/target/order-tracking-0.0.1-SNAPSHOT.jar app.jar
-
+FROM eclipse-temurin:25-jre-alpine
+COPY --from=backend --chmod=0444 /app.jar /app.jar
+# Le JAR reste la propriété de root. La JVM peut lire le code sans l'écraser.
+USER 10001:10001
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError"
 EXPOSE 8080
-ENV JAVA_OPTS=""
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]
+HEALTHCHECK --start-period=45s --interval=10s --timeout=5s --retries=6 \
+  CMD wget -q -Y off -T 4 -O /dev/null "http://127.0.0.1:${PORT:-8080}/actuator/health/readiness" || exit 1
+ENTRYPOINT ["java", "-jar", "/app.jar"]

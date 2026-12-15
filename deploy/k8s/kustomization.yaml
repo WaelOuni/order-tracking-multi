@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: order-tracking
+resources:
+  - deployment.yaml
+  - service.yaml
+  - disruption-budget.yaml
+  - network-policy.yaml
+
+# Kustomize suffixe le nom du ConfigMap par une empreinte et met à jour
+# le Deployment. Une modification déclenche donc un nouveau déploiement.
+configMapGenerator:
+  - name: order-tracking-config
+    literals:
+      - PORT=8080
+      - KAFKA_SECURITY_PROTOCOL=SASL_SSL
+      - KAFKA_SASL_MECHANISM=PLAIN
+      - APP_CORS_ALLOWED_ORIGINS=https://orders.example.invalid
+
+# En production, choisir le digest publié par la CI avant d'appliquer.
+images:
+  - name: ghcr.io/waelouni/order-tracking-multi
+    newTag: local

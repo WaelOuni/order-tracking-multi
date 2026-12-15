@@ -1,21 +1,20 @@
 package com.example.ordertracking.bdd;
 
-import com.example.ordertracking.OrderTrackingApplication;
+import com.example.ordertracking.adapter.in.rest.OrderRestMapper;
+import com.example.ordertracking.adapter.in.rest.OrderTrackingController;
+import com.example.ordertracking.application.service.OrderTrackingService;
+import com.example.ordertracking.config.SecurityConfig;
 import io.cucumber.spring.CucumberContextConfiguration;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
+import org.springframework.context.annotation.Import;
 
+// Le client traverse les filtres HTTP et le vrai service métier. Seule la persistance
+// est remplacée, afin d'exécuter les scénarios sans lancer MongoDB ou Kafka.
 @CucumberContextConfiguration
-@SpringBootTest(
-        classes = {OrderTrackingApplication.class, InMemoryOrderTrackingTestConfig.class},
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {
-                "app.security.user.name=api-user",
-                "app.security.user.password=change-me",
-                "spring.main.allow-bean-definition-overriding=true",
-                "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration,"
-                        + "org.springframework.boot.autoconfigure.data.mongo.MongoDataAutoConfiguration,"
-                        + "org.springframework.boot.autoconfigure.data.mongo.MongoRepositoriesAutoConfiguration"
-        }
-)
+@WebFluxTest(controllers = OrderTrackingController.class, properties = {
+        "app.security.user.name=scenario",
+        "app.security.user.password=scenario-test"
+})
+@Import({SecurityConfig.class, OrderRestMapper.class, OrderTrackingService.class, InMemoryOrderTrackingTestConfig.class})
 public class CucumberSpringConfiguration {
 }
