@@ -85,6 +85,33 @@ describe("Console", () => {
     expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 
+  it("signale le conflit si un collègue a déjà préparé une commande", async () => {
+    const { user, api } = await login();
+    await user.click(screen.getByText("To pack"));
+    await user.click(screen.getByLabelText("Select page"));
+    await api.packOrders(["ORD-1046"], "Other operator");
+    await user.click(screen.getByText("Pack selected (2)"));
+    await user.type(screen.getByLabelText("Note"), "Station 1");
+    await user.click(screen.getByText("Confirm packing"));
+    expect(screen.getByRole("status")).toHaveTextContent("Packed 1 of 2 orders.");
+    expect(screen.getByRole("alert")).toHaveTextContent("ORD-1046 (status changed)");
+    expect(screen.getByText("No orders on this page.")).toBeVisible();
+    await user.click(screen.getByText("Action log"));
+    const log = within(screen.getByRole("region", { name: "Action log" }));
+    expect(log.getByText("ORD-1039")).toBeVisible();
+    expect(log.queryByText("ORD-1046")).toBeNull();
+  });
+
+  it("laisse la liste accessible si le calcul des compteurs échoue", async () => {
+    const { user, api } = await login();
+    vi.spyOn(api, "countByStatus").mockRejectedValueOnce(new Error("network"));
+    await user.click(screen.getByText("To pack"));
+    expect(await screen.findByRole("button", { name: "To pack count unavailable" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("Select ORD-1039")).toBeEnabled();
+    await user.click(screen.getByText("Fetch Orders"));
+    expect(await screen.findByRole("button", { name: "To pack 2" })).toBeVisible();
+  });
+
   it("oublie l'identité et la fiche à la déconnexion", async () => {
     const { user } = await login();
     await user.click(screen.getByText("Sign out"));

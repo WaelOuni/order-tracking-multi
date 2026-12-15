@@ -46,6 +46,42 @@ describe("Démo sans serveur", () => {
     await expect(api.listOrders({ ...filters, status: "PACKED" })).resolves.toEqual([]);
   });
 
+  it("valide tout le lot puis isole les refus par commande", async () => {
+    const api = createDemoApi();
+    const id = "ORD-1046";
+    for (const ids of [[], [id, id], [id, ".."], [id, ...Array.from({ length: 25 }, (_, i) => String(i))]]) {
+      await expect(api.packOrders(ids, "Lot A")).rejects.toThrow("400");
+    }
+    await expect(api.packOrders([id], " ")).rejects.toThrow("400");
+    await expect(api.countByStatus()).resolves.toMatchObject({ CREATED: 2, PACKED: 2, RETURNED: 0 });
+    await expect(api.packOrders(["unknown", id, "ORD-1047"], "Lot A")).resolves.toEqual([
+      { orderId: "unknown", outcome: "NOT_FOUND" },
+      { orderId: id, outcome: "PACKED" },
+      { orderId: "ORD-1047", outcome: "CONFLICT" }
+    ]);
+    await expect(api.packOrders([id], "Replay")).resolves.toEqual([{ orderId: id, outcome: "CONFLICT" }]);
+    expect((await api.getOrderById(id)).history).toHaveLength(2);
+    await expect(api.countByStatus()).resolves.toMatchObject({ CREATED: 1, PACKED: 3 });
+  });
+
+  it("réserve la référence à l’expédition et la conserve après un refus de retour", async () => {
+    const api = createDemoApi();
+    const id = "ORD-1047";
+    const shipment = { carrier: "La Poste", trackingNumber: "000123" };
+    await expect(api.updateOrderStatus(id, { status: "CANCELLED", note: "Stop", shipment })).rejects.toThrow("400");
+    await expect(api.updateOrderStatus(id, {
+      status: "SHIPPED", note: "Sent", shipment: { ...shipment, carrier: "  " }
+    })).rejects.toThrow("400");
+    await api.updateOrderStatus(id, { status: "SHIPPED", note: "Sent", shipment });
+    await api.updateOrderStatus(id, { status: "DELIVERED", note: "Received" });
+    await api.updateOrderStatus(id, { status: "RETURN_REQUESTED", note: "Damaged" });
+    await api.updateOrderStatus(id, { status: "RETURN_DECLINED", note: "Past deadline" });
+    await expect(api.updateOrderStatus(id, { status: "RETURNED", note: "Late" })).rejects.toThrow("409");
+    const result = await api.getOrderById(id);
+    expect(result.history.filter(event => event.shipment)).toMatchObject([{ status: "SHIPPED", shipment }]);
+    expect(result.status).toBe("RETURN_DECLINED");
+  });
+
   it("filtre et trie avant de paginer", async () => {
     const api = createDemoApi();
     const orders = await api.listOrders({});

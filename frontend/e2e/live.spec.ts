@@ -35,4 +35,27 @@ test("UC-UI-01/02/03/06 vérifie une commande sur la pile réelle", async ({ pag
   await expect(page.getByRole("table").getByRole("row")).toHaveCount(2);
   await expect(page.getByRole("table")).toContainText(id);
   await expect(page.getByRole("table")).toContainText("PACKED");
+
+  // Relire la référence et les deux décisions de retour après chaque écriture HTTP.
+  const submit = page.getByRole("button", { name: "Update", exact: true });
+  await page.getByText("Update Status").click();
+  await page.getByLabel("Carrier", { exact: true }).fill("Poste");
+  await page.getByLabel("Tracking number", { exact: true }).fill("00-" + id);
+  await page.getByLabel("Note").fill("Handed over");
+  await submit.click();
+  await page.getByText("Update Status").click();
+  await page.getByLabel("Note").fill("Signed for");
+  await submit.click();
+  await page.getByText("Request return").click();
+  await page.getByLabel("Note").fill("Wrong size");
+  await submit.click();
+  await page.getByText("Resolve return").click();
+  await page.locator("#update-status").selectOption("RETURN_DECLINED");
+  await page.getByLabel("Note").fill("Outside the return window");
+  await submit.click();
+  await expect(page.getByRole("status")).toContainText("RETURN_DECLINED");
+  await page.getByText("Fetch Orders").click();
+  await expect(page.locator("#snapshot")).toContainText("00-" + id);
+  await expect(page.locator(".history li")).toHaveCount(6);
+  await expect(page.locator(".history li").first()).toContainText("Outside the return window");
 });

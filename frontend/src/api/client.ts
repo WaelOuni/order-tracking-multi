@@ -43,6 +43,8 @@ export function createHttpApi(username: string, password: string): OrderApi {
   }
 
   return {
+    countByStatus: () => request("/api/orders/stats/by-status"),
+    packOrders: (orderIds, note) => request("/api/orders/batch/pack", "POST", { orderIds, note }),
     registerOrder(payload) {
       validateOrderId(payload.orderId);
       return request("/api/orders", "POST", payload);

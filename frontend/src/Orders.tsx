@@ -1,12 +1,26 @@
 import { useState, type SubmitEvent } from "react";
 import {
   ArrowRight, Ban, CheckCheck, ChevronLeft, ChevronRight, CirclePlus, Download,
-  ListFilter, Package, PackageSearch, Search, Truck
+  Check, Copy, ListFilter, Package, PackageCheck, PackageSearch, Search, Truck, Undo2, XCircle
 } from "lucide-react";
 import { download, toCsv } from "./export";
-import { NEXT_STATUS, STATUS_OPTIONS, type ActionEntry, type OrderFilters, type OrderResponse, type OrderStatus } from "./types";
+import { NEXT_STATUS, PACK_LIMIT, STATUS_OPTIONS, type Shipment, type ActionEntry, type OrderFilters, type OrderResponse, type OrderStatus } from "./types";
 
-const icons = { CREATED: CirclePlus, PACKED: Package, SHIPPED: Truck, DELIVERED: CheckCheck, CANCELLED: Ban };
+const icons = {
+  CREATED: CirclePlus, PACKED: Package, SHIPPED: Truck, DELIVERED: CheckCheck, CANCELLED: Ban,
+  RETURN_REQUESTED: Undo2, RETURNED: PackageCheck, RETURN_DECLINED: XCircle
+};
+const shortLabel: Partial<Record<OrderStatus, string>> = {
+  RETURN_REQUESTED: "RETURN OPEN", RETURN_DECLINED: "DECLINED"
+};
+const nextAction: Partial<Record<OrderStatus, string>> = {
+  DELIVERED: "Request return", RETURN_REQUESTED: "Resolve return"
+};
+
+// Le suivi appartient à l'évènement d'expédition, même après un retour.
+function shipmentOf(order: OrderResponse) {
+  return order.history.find(event => event.status === "SHIPPED")?.shipment;
+}
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function Time({ value }: { value: string }) {
@@ -15,20 +29,27 @@ function Time({ value }: { value: string }) {
 
 function Badge({ status }: { status: OrderStatus }) {
   const Icon = icons[status];
-  return <span className={"badge " + status}><Icon aria-hidden="true" />{status}</span>;
+  return <span className={"badge " + status} title={status}><Icon aria-hidden="true" />{shortLabel[status] ?? status}</span>;
 }
 
 type OrdersProps = {
   orders: OrderResponse[];
   selected?: string;
+  checked: string[];
+  onCheck: (ids: string[]) => void;
+  onPack: () => void;
   busy: boolean;
   filters: OrderFilters;
   onList: (filters: OrderFilters) => void;
   onTrack: (id: string) => void;
 };
 
-export function Orders({ orders, selected, busy, filters, onList, onTrack }: OrdersProps) {
+export function Orders({ orders, selected, busy, filters, onList, onTrack, checked, onCheck, onPack }: OrdersProps) {
   const { page = 0, size = 25 } = filters;
+  const packing = filters.status === "CREATED";
+  const pageIds = orders.filter(order => order.status === "CREATED").map(order => order.id);
+  const firstBatch = pageIds.slice(0, PACK_LIMIT);
+  const allChecked = firstBatch.every(id => checked.includes(id));
   const [more, setMore] = useState(false);
 
   function search(event: SubmitEvent<HTMLFormElement>) {
@@ -52,8 +73,12 @@ export function Orders({ orders, selected, busy, filters, onList, onTrack }: Ord
 
   function exportCsv() {
     download("orders.csv", toCsv([
-      ["id", "customerId", "status", "createdAt", "updatedAt"],
-      ...orders.map(order => [order.id, order.customerId, order.status, order.createdAt, order.updatedAt])
+      ["id", "customerId", "status", "createdAt", "updatedAt", "carrier", "trackingNumber"],
+      ...orders.map(order => {
+        const shipment = shipmentOf(order);
+        return [order.id, order.customerId, order.status, order.createdAt, order.updatedAt,
+          shipment?.carrier ?? "", shipment?.trackingNumber ?? ""];
+      })
     ]));
   }
 
@@ -65,7 +90,7 @@ export function Orders({ orders, selected, busy, filters, onList, onTrack }: Ord
             <Search aria-hidden="true" />
             <input id="list-order-id" name="id" placeholder="Filter by order ID" aria-label="Order ID" />
           </div>
-          <select name="status" id="list-status" aria-label="Status">
+          <select name="status" id="list-status" aria-label="Status" defaultValue={filters.status ?? ""}>
             <option value="">All statuses</option>
             {STATUS_OPTIONS.map(status => <option key={status}>{status}</option>)}
           </select>
@@ -80,18 +105,37 @@ export function Orders({ orders, selected, busy, filters, onList, onTrack }: Ord
           <label>Sort By<select name="sortBy">
             <option value="updatedAt">Updated</option><option value="createdAt">Created</option>
           </select></label>
-          <label>Sort Direction<select name="sortDir">
+          <label>Sort Direction<select name="sortDir" defaultValue={filters.sortDir}>
             <option value="desc">Newest first</option><option value="asc">Oldest first</option>
           </select></label>
-          <label>Page size<input type="number" name="size" defaultValue={25} min={1} max={500} required /></label>
+          <label>Page size<input type="number" name="size" defaultValue={size} min={1} max={500} required /></label>
         </div>
       </form>
+      {packing && pageIds.length > 0 && (
+        <div className="row packing">
+          <label><input type="checkbox" checked={allChecked} disabled={busy}
+            onChange={() => onCheck(allChecked ? [] : firstBatch)} />
+            {pageIds.length > PACK_LIMIT ? "Select first " + PACK_LIMIT : "Select page"}
+          </label>
+          <button disabled={busy || !checked.length} onClick={onPack}>
+            <PackageCheck /> Pack selected ({checked.length})
+          </button>
+        </div>
+      )}
       <table>
         <thead><tr><th>Order ID</th><th>Customer</th><th>Status</th><th>Updated</th><th aria-label="Track" /></tr></thead>
         <tbody>
           {orders.map(order => (
             <tr key={order.id} aria-current={order.id === selected}>
-              <td><button className="order-link" disabled={busy} onClick={() => onTrack(order.id)}>{order.id}</button></td>
+              <td><div className="order-id">
+                {packing && order.status === "CREATED" && (
+                  <input type="checkbox" aria-label={"Select " + order.id} checked={checked.includes(order.id)}
+                    disabled={busy || (checked.length >= PACK_LIMIT && !checked.includes(order.id))}
+                    onChange={event => onCheck(event.target.checked
+                      ? [...checked, order.id] : checked.filter(id => id !== order.id))} />
+                )}
+                <button className="order-link" disabled={busy} onClick={() => onTrack(order.id)}>{order.id}</button>
+              </div></td>
               <td>{order.customerId}</td>
               <td><Badge status={order.status} /></td>
               <td><Time value={order.updatedAt} /></td>
@@ -119,7 +163,34 @@ export function Orders({ orders, selected, busy, filters, onList, onTrack }: Ord
   );
 }
 
+function ShippingDetails({ shipment }: { shipment: Shipment }) {
+  const [message, setMessage] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(shipment.trackingNumber);
+      setMessage("Copied");
+    } catch {
+      setMessage("Select the number to copy it manually.");
+    }
+  }
+
+  return (
+    <div className="shipment row">
+      <Truck aria-hidden="true" />
+      <div>
+        <b>{shipment.carrier}</b>
+        <div>{shipment.trackingNumber}</div>
+        <small aria-live="polite">{message}</small>
+      </div>
+      <button className="icon" aria-label="Copy tracking number" title="Copy tracking number" onClick={copy}>
+        {message === "Copied" ? <Check /> : <Copy />}
+      </button>
+    </div>
+  );
+}
+
 export function Snapshot({ order, busy, onUpdate }: { order?: OrderResponse; busy: boolean; onUpdate: () => void }) {
+  const shipment = order && shipmentOf(order);
   return (
     <section id="snapshot" className="card" aria-labelledby="snapshot-title">
       <h2 id="snapshot-title"><PackageSearch /> Order Snapshot</h2>
@@ -132,8 +203,9 @@ export function Snapshot({ order, busy, onUpdate }: { order?: OrderResponse; bus
               <dt>Created</dt><dd><Time value={order.createdAt} /></dd>
               <dt>Updated</dt><dd><Time value={order.updatedAt} /></dd>
             </dl>
+            {shipment && <ShippingDetails key={order.id} shipment={shipment} />}
             {NEXT_STATUS[order.status].length > 0 &&
-              <button onClick={onUpdate} disabled={busy}>Update Status <ArrowRight /></button>}
+              <button onClick={onUpdate} disabled={busy}>{nextAction[order.status] ?? "Update Status"} <ArrowRight /></button>}
           </div>
           <div className="history">
             <h3>Tracking history</h3>
@@ -143,7 +215,7 @@ export function Snapshot({ order, busy, onUpdate }: { order?: OrderResponse; bus
                 return (
                   <li key={entry.status}>
                     <span className={entry.status}><Icon aria-hidden="true" /></span>
-                    <div><b>{entry.status}</b><Time value={entry.occurredAt} /></div>
+                    <div><b>{entry.status.replaceAll("_", " ")}</b><Time value={entry.occurredAt} /></div>
                     <p>{entry.note || (index === 0 ? "Latest status" : "")}</p>
                   </li>
                 );

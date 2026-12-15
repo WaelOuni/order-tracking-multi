@@ -3,14 +3,15 @@ import { ArrowRight, Boxes, CircleCheck, History, LogOut, Package, Plus, ScanLin
 import { apiBase, createHttpApi } from "./api/client";
 import { createDemoApi } from "./api/demo";
 import { ActionLog, Orders, Snapshot } from "./Orders";
+import Queues from "./Queues";
 import OrderDialog from "./OrderDialog";
-import type { ActionEntry, OrderApi, OrderFilters, OrderResponse } from "./types";
+import type { ActionEntry, OrderApi, OrderFilters, OrderResponse, OrderStatus, PackResult } from "./types";
 
 const demo = import.meta.env.VITE_DEMO === "true";
 const initialFilters = { page: 0, size: 25, sortBy: "updatedAt", sortDir: "desc" } as const;
 
 type Session = { api: OrderApi; orders: OrderResponse[] };
-type DialogMode = "register" | "update";
+type DialogMode = "register" | "update" | "pack";
 
 function Brand() {
   return <div className="brand"><Package aria-hidden="true" size={29} /> Order Tracking</div>;
@@ -70,6 +71,8 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
   const [orders, setOrders] = useState(session.orders);
   const [active, setActive] = useState<OrderResponse | undefined>(session.orders[0]);
   const [filters, setFilters] = useState<OrderFilters>(initialFilters);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [queueVersion, setQueueVersion] = useState(0);
   const [actions, setActions] = useState<ActionEntry[]>([]);
   const [showLog, setShowLog] = useState(false);
   const [dialog, setDialog] = useState<DialogMode | null>(null);
@@ -91,11 +94,20 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
     }
   }
 
-  async function list(query: OrderFilters) {
+  async function list(query: OrderFilters, keepSaved = false) {
     const results = await api.listOrders(query);
     setOrders(results);
     setFilters(query);
-    setActive(current => results.find(order => order.id === current?.id) ?? current);
+    setChecked([]);
+    setActive(current => keepSaved ? results.find(order => order.id === current?.id) ?? current : results[0]);
+  }
+
+  function selectQueue(status?: OrderStatus) {
+    run(async () => {
+      await list(status ? { ...initialFilters, status, sortDir: "asc" } : initialFilters);
+      // Remonter le formulaire efface aussi les filtres saisis mais non appliqués.
+      setQueueVersion(version => version + 1);
+    });
   }
 
   function record(label: ActionEntry["label"], order: OrderResponse) {
@@ -118,10 +130,47 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
       setDialog(null);
       // L'écriture a déjà réussi. Une erreur de relecture ne doit pas inviter à la rejouer.
       try {
-        await list(filters);
+        await list(filters, true);
       } catch {
         setError("Order saved. Could not refresh the table. Click Fetch Orders to retry.");
       }
+    });
+  }
+
+  function pack(note: string) {
+    run(async () => {
+      let results: PackResult[];
+      try {
+        results = await api.packOrders(checked, note);
+      } catch {
+        // Une coupure peut survenir après la première écriture. Ne pas rejouer le lot.
+        setDialog(null);
+        setChecked([]);
+        setActive(undefined);
+        setError("Packing unconfirmed. Refresh the queue and check each order before trying again.");
+        return;
+      }
+
+      const timestamp = new Date().toISOString();
+      const packed = results.filter(result => result.outcome === "PACKED");
+      const entries: ActionEntry[] = packed.map(({ orderId }) => ({
+        label: "Updated order", orderId, status: "PACKED", timestamp
+      }));
+      setActions(log => [...entries, ...log]);
+      const refused = results.filter(result => result.outcome !== "PACKED").map(result =>
+        result.orderId + (result.outcome === "NOT_FOUND" ? " (not found)" : " (status changed)")
+      );
+      setNotice("Packed " + packed.length + " of " + results.length + " orders.");
+      setDialog(null);
+      setChecked([]);
+      setActive(undefined);
+      const issues = refused.length ? ["Skipped " + refused.join(", ") + "."] : [];
+      try {
+        await list({ ...filters, page: 0 });
+      } catch {
+        issues.push("Could not refresh the table. Click Fetch Orders to retry.");
+      }
+      setError(issues.join(" "));
     });
   }
 
@@ -159,17 +208,19 @@ function Workspace({ session, onSignOut }: { session: Session; onSignOut: () => 
             </form>
             <button onClick={() => open("register")} disabled={busy}><Plus /> Register Order</button>
           </div>
+          <Queues api={api} orders={orders} status={filters.status} busy={busy} onSelect={selectQueue} />
           {notice && <div className="notice" role="status"><CircleCheck /> {notice}
             <button aria-label="Dismiss" onClick={() => setNotice("")}><X /></button>
           </div>}
           {error && !dialog && <p role="alert">{error}</p>}
           <div className="workspace" aria-busy={busy}>
-            <Orders orders={orders} busy={busy} filters={filters} selected={active?.id}
+            <Orders key={queueVersion} orders={orders} checked={checked} onCheck={setChecked} onPack={() => open("pack")} busy={busy} filters={filters} selected={active?.id}
               onList={query => run(() => list(query))} onTrack={track} />
             <Snapshot order={active} busy={busy} onUpdate={() => open("update")} />
           </div>
         </div>
         {dialog && <OrderDialog api={api} order={dialog === "update" ? active : undefined}
+          batch={dialog === "pack" ? checked : undefined} onPack={pack}
           busy={busy} error={error} onSave={save} onClose={() => open(null)} />}
       </main>
     </>

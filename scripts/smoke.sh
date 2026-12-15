@@ -41,6 +41,8 @@ done
 request GET /v3/api-docs 200
 assert_body '.openapi and .paths["/api/orders"].post and .paths["/api/orders"].get'
 request GET /api/orders 401
+request GET /api/orders/stats/by-status 401
+request POST /api/orders/batch/pack 401 --header 'Content-Type: application/json' --data '{}'
 
 auth="Authorization: Basic $(printf '%s:%s' "$APP_SECURITY_USER" "$APP_SECURITY_PASSWORD" | base64 | tr -d '\n')"
 for id in "$run-1" "$run-2"; do
@@ -58,7 +60,17 @@ request GET "/api/orders/$run-1" 200
 assert_body --arg id "$run-1" '.id == $id and .status == "PACKED"
     and [.history[].status] == ["CREATED", "PACKED"] and .history[1].note == "Smoke test"'
 
-# Le tri par création décroissante place la deuxième commande avant celle mise à jour.
+# Une commande déjà préparée n'empêche pas de traiter la seconde.
+request POST /api/orders/batch/pack 200 --header 'Content-Type: application/json' \
+    --data "$(jq -nc --arg run "$run" '{orderIds: [($run + "-1"), ($run + "-2")], note: "Warehouse 1"}')"
+assert_body --arg run "$run" '. == [
+    {orderId: ($run + "-1"), outcome: "CONFLICT"},
+    {orderId: ($run + "-2"), outcome: "PACKED"}
+]'
+request GET /api/orders/stats/by-status 200
+assert_body '(.PACKED >= 2) and has("RETURN_REQUESTED") and has("RETURNED") and has("RETURN_DECLINED")'
+
+# Le tri par création décroissante place la deuxième commande en tête.
 request GET "/api/orders?customerId=$run&sortBy=createdAt&sortDir=desc" 200 \
     --header 'Accept: application/x-ndjson'
 if [[ ${content_type%%;*} != 'application/x-ndjson' ]]; then

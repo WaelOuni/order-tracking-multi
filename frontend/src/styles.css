@@ -130,7 +130,7 @@ nav button[aria-pressed=true] svg { color: #46ddbd; }
 .filters, .orders footer { padding: 18px 22px; }
 .filters .row, .orders footer .row { gap: 10px; }
 .search { flex: 1; min-width: 0; }
-.filters .row select { width: auto; }
+.filters .row select { width: 155px; text-overflow: ellipsis; }
 .advanced { margin-top: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
 .actions .filters { justify-content: flex-start; align-items: end; }
 .actions label { flex: 1; max-width: 285px; }
@@ -187,6 +187,47 @@ time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9rem
 .DELIVERED { color: #00614b; background: #dcf7ed; }
 .CANCELLED { color: #a02b3f; background: #ffeaee; }
 
+.RETURN_REQUESTED { color: #983b14; background: #ffece1; }
+.RETURNED { color: #0c6073; background: #e0f6fa; }
+.RETURN_DECLINED { color: #9c2a48; background: #ffe6ec; }
+.total { color: var(--accent); background: #dcf7ed; }
+
+.queues { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
+.queues button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  text-align: left;
+  white-space: normal;
+  gap: 0 14px;
+  padding: 16px 18px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: .9rem;
+  box-shadow: 0 1px 3px #16263e08;
+}
+.queues button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.queues button:hover:not(:disabled) { background: #fbfffe; border-color: var(--accent); }
+.queues button span:first-child { grid-row: span 2; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; }
+.queues svg { width: 21px; height: 21px; }
+.queues b { font-size: 1.65rem; line-height: 1.25; color: var(--ink); letter-spacing: -.03em; }
+.packing { background: #f1f9f7; border-top: 1px solid var(--border); padding: 10px 22px; flex-wrap: wrap; }
+.packing button { font-size: .87rem; padding: 6px 10px; min-height: 34px; }
+.packing label, .order-id { display: flex; align-items: center; gap: 9px; }
+.packing label { cursor: pointer; }
+/* La case doit recevoir son propre clic au-dessus du lien qui recouvre la ligne. */
+input[type=checkbox] {
+  flex: none; position: relative; z-index: 1; cursor: pointer;
+  width: 17px; min-height: 17px; margin: 0; accent-color: var(--accent);
+}
+.selection { margin: 0; max-height: 150px; overflow-y: auto; background: var(--paper); padding: 12px 30px; border-radius: 8px; }
+.shipment { padding: 10px 12px; margin-bottom: 16px; background: var(--paper); border-radius: 8px; font-size: .9rem; }
+.shipment > svg { color: #1654a9; }
+.shipment div div { font-variant-numeric: tabular-nums; color: var(--muted); user-select: all; }
+.detail .shipment button { width: auto; margin-left: auto; flex: none; }
+
 #snapshot { scroll-margin-block: 20px; }
 #snapshot h2 { display: flex; gap: 10px; align-items: center; border-bottom: 1px solid var(--border); padding: 19px 24px; }
 #snapshot h2 svg { width: 21px; height: 21px; color: var(--accent); }
@@ -229,6 +270,11 @@ dialog::backdrop { background: rgba(15, 32, 54, .52); }
 .login small { text-align: center; }
 
 @media (max-width: 1120px) {
+  .queues { gap: 10px; margin-bottom: 14px; }
+  .queues button { padding: 12px; gap: 0 10px; }
+  .queues button span:first-child { width: 35px; height: 35px; }
+  .filters .row select { width: 132px; }
+  .packing { padding-inline: 16px; }
   .workspace { grid-template-columns: minmax(0, 1fr) 325px; gap: 14px; }
   .container { width: 96%; }
   .filters, .orders footer, .detail, .history, #snapshot h2 { padding: 16px; }
@@ -240,12 +286,26 @@ dialog::backdrop { background: rgba(15, 32, 54, .52); }
   :is(td, th):first-child { padding-left: 16px; }
 }
 @media (max-width: 950px) {
+  .queues button { display: flex; flex-direction: column; padding: 10px 4px; font-size: .83rem; }
+  .queues button span:first-child { margin-bottom: 5px; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .container { width: 94%; }
   nav { margin-left: 10px; gap: 0; }
   nav button { padding-inline: 10px; }
 }
 @media (max-width: 690px) {
+  .queues { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .queues button { display: grid; gap: 0 9px; padding: 9px; font-size: .8rem; }
+  .queues button:first-child { grid-column: 1 / -1; display: flex; flex-direction: row; justify-content: flex-start; }
+  .queues button:first-child b { margin-left: auto; padding-inline: 6px; }
+  .queues button span:first-child { width: 30px; height: 30px; margin-bottom: 0; border-radius: 9px; }
+  .queues svg { width: 17px; height: 17px; }
+  .queues b { font-size: 1.3rem; }
+  .filters .row select { width: 100%; }
+  .packing { padding: 10px; gap: 7px; }
+  .packing button { font-size: .8rem; }
+  .queues button:last-child { gap: 0 6px; padding-inline: 7px; }
+  .packing label { font-size: .8rem; gap: 5px; }
   .container { width: calc(100% - 28px); }
   .top .container { flex-wrap: wrap; gap: 8px; padding-top: 14px; }
   nav { order: 1; width: 100%; margin: 0; }

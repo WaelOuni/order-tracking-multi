@@ -10,6 +10,10 @@ const order = {
 };
 
 async function signIn(page: Page) {
+  await page.route("**/api/orders/stats/by-status", route => route.fulfill({ json: {
+    CREATED: 0, PACKED: 0, SHIPPED: 0, DELIVERED: 0, CANCELLED: 0,
+    RETURN_REQUESTED: 0, RETURNED: 0, RETURN_DECLINED: 0
+  } }));
   await page.goto("/");
   await page.getByLabel("Username").fill("operator");
   await page.getByLabel("Password").fill("temporary");

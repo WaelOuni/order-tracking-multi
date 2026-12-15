@@ -5,13 +5,25 @@ import { NEXT_STATUS, type OrderApi, type OrderResponse, type OrderStatus } from
 type Props = {
   api: OrderApi;
   order?: OrderResponse;
+  batch?: string[];
+  onPack: (note: string) => void;
   busy: boolean;
   error: string;
   onSave: (operation: () => Promise<OrderResponse>) => void;
   onClose: () => void;
 };
 
-export default function OrderDialog({ api, order, busy, error, onSave, onClose }: Props) {
+const instructions: Partial<Record<OrderStatus, string>> = {
+  SHIPPED: "Record the handover. Add both shipping fields or leave both empty.",
+  DELIVERED: "Confirm the parcel reached the customer.",
+  CANCELLED: "Give the reason for cancellation. This closes the order permanently.",
+  RETURN_REQUESTED: "Describe why the customer wants to return the parcel.",
+  RETURNED: "Confirm the returned parcel was received. This closes the request without issuing a refund.",
+  RETURN_DECLINED: "Explain the refusal. This closes the return request permanently."
+};
+
+export default function OrderDialog({ api, order, batch, busy, error, onSave, onPack, onClose }: Props) {
+  const [status, setStatus] = useState<OrderStatus>(order ? NEXT_STATUS[order.status][0] : "CREATED");
   const ref = useRef<HTMLDialogElement>(null);
   const [validation, setValidation] = useState("");
 
@@ -26,11 +38,19 @@ export default function OrderDialog({ api, order, busy, error, onSave, onClose }
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     setValidation("");
-    if (order) {
-      const status = fields.get("status") as OrderStatus;
-      const note = String(fields.get("note")).trim();
-      if (!note) return setValidation("A note is required.");
-      onSave(() => api.updateOrderStatus(order.id, { status, note }));
+    const note = String(fields.get("note") ?? "").trim();
+    if ((order || batch) && !note) return setValidation("A note is required.");
+    if (batch) {
+      onPack(note);
+    } else if (order) {
+      const carrier = String(fields.get("carrier") ?? "").trim();
+      const trackingNumber = String(fields.get("trackingNumber") ?? "").trim();
+      if (status === "SHIPPED" && (carrier || trackingNumber)) {
+        if (!carrier || !trackingNumber) return setValidation("Enter both carrier and tracking number.");
+        onSave(() => api.updateOrderStatus(order.id, { status, note, shipment: { carrier, trackingNumber } }));
+      } else {
+        onSave(() => api.updateOrderStatus(order.id, { status, note }));
+      }
     } else {
       const orderId = String(fields.get("id")).trim();
       const customerId = String(fields.get("customer")).trim();
@@ -46,18 +66,30 @@ export default function OrderDialog({ api, order, busy, error, onSave, onClose }
     }}>
       <form className="stacked" onSubmit={submit}>
         <div className="row">
-          <h2 id="dialog-title">{order ? "Update Status" : "Register Order"}</h2>
+          <h2 id="dialog-title">{batch ? "Pack selected orders" : order ? "Update Status" : "Register Order"}</h2>
           <button type="button" className="icon" aria-label="Close dialog" disabled={busy} onClick={onClose}><X /></button>
         </div>
-        {order ? (
+        {batch ? (
+          <>
+            <p>Confirm that these orders are packed. The same note will appear in each order’s history.</p>
+            <ul className="selection">{batch.map(id => <li key={id}>{id}</li>)}</ul>
+          </>
+        ) : order ? (
           <>
             <p>{order.id} · {order.status}</p>
             <label>Status
-              <select id="update-status" name="status">
+              <select id="update-status" name="status" value={status} onChange={event => {
+                setValidation("");
+                setStatus(event.target.value as OrderStatus);
+              }}>
                 {NEXT_STATUS[order.status].map(status => <option key={status}>{status}</option>)}
               </select>
             </label>
-            <label>Note<textarea id="update-note" name="note" rows={3} maxLength={1000} required placeholder="What changed?" /></label>
+            {instructions[status] && <p>{instructions[status]}</p>}
+            {status === "SHIPPED" && <>
+              <label>Carrier<input name="carrier" maxLength={80} placeholder="Colissimo" /></label>
+              <label>Tracking number<input name="trackingNumber" maxLength={100} placeholder="00123456789" /></label>
+            </>}
           </>
         ) : (
           <>
@@ -65,8 +97,10 @@ export default function OrderDialog({ api, order, busy, error, onSave, onClose }
             <label>Customer ID<input id="register-customer-id" name="customer" maxLength={128} required placeholder="CUS-25" /></label>
           </>
         )}
+        {(order || batch) && <label>Note<textarea id="update-note" name="note" rows={3} maxLength={1000}
+          required placeholder={batch ? "Packing station or batch reference" : "What changed?"} /></label>}
         {(validation || error) && <p role="alert">{validation || error}</p>}
-        <button disabled={busy}>{busy ? "Saving…" : order ? "Update" : "Register"}</button>
+        <button disabled={busy}>{busy ? "Saving…" : batch ? "Confirm packing" : order ? "Update" : "Register"}</button>
       </form>
     </dialog>
   );
