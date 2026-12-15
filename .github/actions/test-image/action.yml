@@ -1,0 +1,28 @@
+name: Test the order tracking image
+description: Build the integrated app and run HTTP and browser checks with MongoDB and Kafka
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+    - shell: bash
+      working-directory: frontend
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
+    - shell: bash
+      run: |
+        export APP_SECURITY_USER=test
+        APP_SECURITY_PASSWORD=$(openssl rand -hex 24)
+        echo "::add-mask::$APP_SECURITY_PASSWORD"
+        export APP_SECURITY_PASSWORD
+        export BASE_URL=http://127.0.0.1:8080
+        trap 'docker compose down --volumes' EXIT
+        docker compose config --quiet
+        docker compose build
+        docker compose up --wait --wait-timeout 180
+        ./scripts/smoke.sh
+        npm --prefix frontend run test:live
